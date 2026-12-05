@@ -38,6 +38,17 @@ Rusertech Web**. Los endpoints y su contrato están en `README.md`.
   `2cbb261` forzar deploy (21/08), `95fb0db` reapunte a la base del SaaS
   (incluye el cierre de viajes con `'FINALIZADO'`) y `7a7c6ae` config
   operativa en el login.
+- 05/12 noche: `995cad4` docs del HUB (`docs/openapi.yaml` OpenAPI 3.1,
+  `docs/BASE_DE_DATOS.md` con las 12 tablas del flujo mobile y la
+  compatibilidad con el HUB, `docs/referencia_api.html` con Swagger UI
+  navegable). Deploy Ready; login y health ok a las 22:33 UTC. **Este repo
+  es la fuente de verdad del contrato**: si cambia un endpoint, se
+  actualiza primero `docs/openapi.yaml` acá y después la copia de la app.
+- Revisión del auditor de la corrección de la app (H1–H6) en
+  `Rusertech_Auditoria\REVISION_AUDITOR_1c66d14.md`. Limitación conocida
+  (H4): el teléfono acompaña al conductor, no al camión; un `MOB_RESUME`
+  con `criterio: "distancia"` y el camión en el depósito significa que el
+  conductor se fue en otro vehículo.
 - Árbol limpio, sincronizado con origin/main (verificado el 05/12).
   `core.autocrlf=true` a nivel sistema y local.
 - El CLI de Vercel quedó con sesión iniciada en la PC de Gustavo (05/12):
@@ -63,9 +74,15 @@ Rusertech Web**. Los endpoints y su contrato están en `README.md`.
   que agregue la app (Bloque 2: GPS falso, manipulación, hombre muerto) se
   agrega ahí.** Todavía no se vio un email real con el asunto nuevo. Cada
   evento escuchado genera 2 emails: operaciones + canal.
-- Bloque 2: watchdog de silencio (un vehículo con sesión activa que deja de
-  reportar). Cron de Vercel. Si hace falta una columna o tabla nueva, se
-  reporta (regla 9).
+- Asuntos nuevos verificados el 05/12 con emails reales: "🚨 Pedido de ayuda
+  (SOS) — FFT540" y "Destino intermedio — FFT540".
+- Watchdog de silencio (vehículo con viaje en curso que deja de reportar):
+  el SaaS lo tiene (SIN_REPORTE, `barrerSinReporte`), pero hoy el SaaS NO
+  está activo. **Decisión de Gustavo (05/12): hacerlo también acá**, con un
+  interruptor por variable de entorno para apagarlo cuando el SaaS funcione;
+  un aviso duplicado es preferible a ninguno. Probablemente un cron de
+  Vercel; si necesita esquema nuevo, se reporta (regla 9). Va después de
+  cerrar las pruebas de salida de la app.
 - Los links de los emails pasan por awstrack.me: es el seguimiento de clics
   de Resend, que se desactiva en el panel de Resend (no es código).
 - Remitente: los emails llegan como "onboarding". Si `ALERTS_FROM_EMAIL` es
