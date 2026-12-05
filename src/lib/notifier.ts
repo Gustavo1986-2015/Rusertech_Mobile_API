@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { waitUntil } from '@vercel/functions';
 import { query } from './db';
 import type { AuthContext } from './auth';
+import { alertSubject, eventLabel } from './config';
 import type { NotifiableEvent } from './telemetry';
 
 /**
@@ -103,15 +104,18 @@ async function sendEmail(to: string, e: NotifiableEvent): Promise<void> {
     timeZone: 'America/Argentina/Buenos_Aires',
   });
 
+  const subject = alertSubject(e.code, e.plate);
+  // Los valores vienen del payload de la app: se escapan antes de ir al HTML.
   const html = `
-    <h2>🚨 ${e.code} — ${e.plate}</h2>
+    <h2>${escapeHtml(subject)}</h2>
     <ul>
-      <li><b>Conductor (DNI):</b> ${e.driverDni ?? 'no informado'}</li>
-      <li><b>Patente:</b> ${e.plate}</li>
+      <li><b>Evento:</b> ${escapeHtml(eventLabel(e.code))} (${escapeHtml(e.code)})</li>
+      <li><b>Conductor (DNI):</b> ${escapeHtml(e.driverDni ?? 'no informado')}</li>
+      <li><b>Patente:</b> ${escapeHtml(e.plate)}</li>
       <li><b>Fecha/hora:</b> ${fecha}</li>
       <li><b>Ubicación:</b> <a href="${mapsLink(e.latitude, e.longitude)}">
           ${e.latitude}, ${e.longitude}</a></li>
-      ${e.tripId ? `<li><b>Viaje:</b> ${e.tripId}</li>` : ''}
+      ${e.tripId ? `<li><b>Viaje:</b> ${escapeHtml(e.tripId)}</li>` : ''}
     </ul>`;
 
   const res = await fetchWithTimeout(`${base}/emails`, {
@@ -123,7 +127,7 @@ async function sendEmail(to: string, e: NotifiableEvent): Promise<void> {
     body: JSON.stringify({
       from,
       to: [to],
-      subject: `🚨 ${e.code} — ${e.plate}`,
+      subject,
       html,
     }),
   });
@@ -189,6 +193,14 @@ async function fetchWithTimeout(
   } finally {
     clearTimeout(timer);
   }
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 async function safeText(res: Response): Promise<string> {

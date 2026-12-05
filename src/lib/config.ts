@@ -51,6 +51,30 @@ export function severityForCode(code: string): string {
   return 'info';
 }
 
+// --- Etiquetas legibles de los eventos (asunto y cuerpo de los emails) --
+// Mismo texto que muestra la app (EventType.displayName). Un código que no
+// esté acá se muestra crudo: nunca se pierde el aviso por falta de etiqueta.
+export const EVENT_LABEL_BY_CODE: Record<string, string> = {
+  MOB_SOS: 'Pedido de ayuda (SOS)',
+  MOB_COMM: 'Solicitud de contacto',
+  MOB_CHKPT: 'Checkpoint',
+  MOB_INCIDENT: 'Incidente',
+  MOB_STOP: 'Parada no declarada',
+  MOB_LOWBAT: 'Batería baja',
+  MOB_WAYPOINT: 'Destino intermedio',
+  MOB_STOP_AUTH: 'Parada autorizada',
+  MOB_STOP_SANIT: 'Parada sanitaria',
+  MOB_RESUME: 'Reanudación de viaje',
+};
+
+export const eventLabel = (code: string): string => EVENT_LABEL_BY_CODE[code] ?? code;
+
+/** Asunto del email: "Parada autorizada — FFT540"; 🚨 solo para lo crítico. */
+export function alertSubject(code: string, plate: string): string {
+  const prefix = severityForCode(code) === 'critical' ? '🚨 ' : '';
+  return `${prefix}${eventLabel(code)} — ${plate}`;
+}
+
 // --- Límites -----------------------------------------------------------
 export const BATCH_MAX_ITEMS = 50;
 export const ATTACHMENT_MAX_BYTES = 2 * 1024 * 1024; // 2 MB
