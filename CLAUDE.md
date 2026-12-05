@@ -31,11 +31,18 @@ Rusertech Web**. Los endpoints y su contrato están en `README.md`.
 
 ## Estado al retomar (actualizado el 05/12/2026)
 
-- Último commit: `2cbb261 chore: forzar deploy desde el repo correcto`
-  (21/08). Antes: `95fb0db` reapunte a la base del SaaS (incluye el cierre
-  de viajes con `'FINALIZADO'`) y `7a7c6ae` config operativa en el login.
-- Árbol limpio, sincronizado con origin/main (verificado el 04/12).
+- Último commit: `d52a611 feat: asuntos de email legibles en español`
+  (05/12), pusheado y **desplegado en producción** el 05/12 13:09 por el
+  deploy automático del push. Login 200 (config de 7 campos) y health ok con
+  `problems: []` contra ese deploy. Antes: `4b40268` CLAUDE.md,
+  `2cbb261` forzar deploy (21/08), `95fb0db` reapunte a la base del SaaS
+  (incluye el cierre de viajes con `'FINALIZADO'`) y `7a7c6ae` config
+  operativa en el login.
+- Árbol limpio, sincronizado con origin/main (verificado el 05/12).
   `core.autocrlf=true` a nivel sistema y local.
+- El CLI de Vercel quedó con sesión iniciada en la PC de Gustavo (05/12):
+  `npx vercel ls rusertechmobileapi` y `npx vercel logs ...` funcionan sin
+  volver a pedir login.
 - La base Supabase está **ACTIVA**. Si vuelve a pausarse (los proyectos
   gratuitos se pausan solos por inactividad), el login y la ingesta fallan;
   se restaura desde el dashboard de Supabase → proyecto → "Restore project".
@@ -48,12 +55,19 @@ Rusertech Web**. Los endpoints y su contrato están en `README.md`.
 - La suite `verify.sh` nunca se corrió contra staging después del reapunte,
   y no se corre contra producción (ver más abajo).
 
-### Pendientes de la API (después de la Fase 3, con deploy)
+### Pendientes de la API
 
-- Asuntos de email legibles en español ("Parada autorizada — FFT540"), con
-  🚨 solo para MOB_SOS. El mapa código → etiqueta va en `src/lib/config.ts`.
-  Hoy el asunto es el código crudo (`🚨 MOB_STOP_AUTH — FFT540`) en todos los
-  eventos. Cada evento escuchado genera 2 emails: operaciones + canal.
+- Asuntos legibles: HECHO en `d52a611`. `EVENT_LABEL_BY_CODE` y
+  `alertSubject()` en `src/lib/config.ts`, con 🚨 solo para lo crítico
+  (MOB_SOS). Un código sin etiqueta sale crudo. **Todo código `MOB_` nuevo
+  que agregue la app (Bloque 2: GPS falso, manipulación, hombre muerto) se
+  agrega ahí.** Todavía no se vio un email real con el asunto nuevo. Cada
+  evento escuchado genera 2 emails: operaciones + canal.
+- Bloque 2: watchdog de silencio (un vehículo con sesión activa que deja de
+  reportar). Cron de Vercel. Si hace falta una columna o tabla nueva, se
+  reporta (regla 9).
+- Los links de los emails pasan por awstrack.me: es el seguimiento de clics
+  de Resend, que se desactiva en el panel de Resend (no es código).
 - Remitente: los emails llegan como "onboarding". Si `ALERTS_FROM_EMAIL` es
   `onboarding@resend.dev`, Resend solo entrega al dueño de la cuenta y a
   cualquier otro destinatario responde 403. Se resuelve verificando un
