@@ -1,668 +1,2086 @@
 openapi: 3.1.0
 info:
   title: Rusertech Mobile API
-  version: 1.0.0
-  summary: Backend de ingesta de la app Android Rusertech Mobile.
+  version: 1.1.0
+  summary: Todos los métodos que usa la app Android Rusertech Mobile, con entradas, salidas y ejemplos.
   description: |
-    API que usa la app Android **Rusertech Mobile** (tracking GPS de conductores)
-    para identificarse, enviar telemetría y eventos, gestionar viajes y subir
-    fotos de carga. Corre en Vercel (Next.js App Router) contra la base Supabase
-    del SaaS Rusertech (proyecto `rudaqsfgjorryuqayqyd`).
+    Contrato entre la app Android **Rusertech Mobile** (1.1.0, versionCode 2) y su backend
+    **Rusertech Mobile API** (Next.js en Vercel, base Supabase del SaaS `rudaqsfgjorryuqayqyd`).
 
-    Documento generado a partir del código del repo `Rusertech_Mobile_API`
-    (commit `57b1f1e`) y del esquema real de la base, relevados el 05/12/2026.
+    Relevado del código el 06/12/2026:
+    - app: repo `Rusertech_Mobile`, commit `b750cfb` (interfaces Retrofit en `data/remote/api/`);
+    - API: repo `Rusertech_Mobile_API`, commit `70a9d13` (rutas en `src/app/api/v1/`).
+
+    ## Métodos de la app
+
+    | # | Método Kotlin | HTTP | Cuándo lo llama la app |
+    |---|---|---|---|
+    | 1 | `AuthApi.login` | `POST /api/v1/mobile/login` | Pantalla de registro (DNI + patente + código) |
+    | 2 | `TrackingApi.ingest` | `POST /api/v1/telemetry/ingest` | Envío inmediato de cada punto y de cada evento |
+    | 3 | `TrackingApi.ingestBatch` | `POST /api/v1/telemetry/ingest/batch` | SyncWorker: cola offline (hasta 50 puntos o 30 eventos) |
+    | 4 | `TripApi.createTrip` | `POST /api/v1/trips` | Botón "Iniciar viaje" (Modo viaje) |
+    | 5 | `TripApi.getActiveTrip` | `GET /api/v1/trips/active` | Al abrir la app (Splash), para reconciliar el viaje local |
+    | 6 | `TripApi.completeTrip` | `POST /api/v1/trips/{tripId}/complete` | Botón "Finalizar viaje" y reintento del SyncWorker |
+    | 7 | `AttachmentApi.uploadAttachment` | `POST /api/v1/trips/attachments` | AttachmentSyncWorker: fotos de carga pendientes |
+    | 8 | `MapApi.searchNominatim` | `GET` Nominatim `/search` | Buscador de direcciones del mapa (servicio externo) |
+    | 9 | `MapApi.reverseNominatim` | `GET` Nominatim `/reverse` | Dirección de la posición actual, si falla el Geocoder de Android (externo) |
+    | 10 | `MapApi.getRoute` | `GET` OSRM `/route/v1/driving/...` | Ruta sugerida en el mapa (servicio externo) |
+
+    Fuera de la app: `GET /api/v1/health` (verificación de despliegue) y el webhook
+    `alertaEvento` que la API **envía** a los sistemas del cliente.
 
     ## Autenticación
-    Todos los endpoints salvo `/mobile/login` exigen el header
-    `X-Hub-Api-Key`. La key sale del login: es la `api_key` del avl_user
-    compartido **`Rusertech_Mobile`** del tenant (tabla `avl_users`). El tenant
-    de cada request se deduce de esa key: no hay parámetro de tenant.
 
-    ## Semántica de códigos (contrato — la app depende de ella)
-    | Código | Significado | Reacción de la app |
+    1. `login` es el único método sin credencial. Devuelve `apiKey`.
+    2. Todos los demás métodos de la API mandan el header `X-Hub-Api-Key: <apiKey>`.
+       El tenant se deduce de la key: no hay parámetro de tenant.
+
+    La app distingue dos rechazos de la credencial, en **cualquier** método salvo login:
+
+    | Código | Significado | Qué hace la app |
     |---|---|---|
-    | 401 | header ausente o key que **no existe** | sigue trackeando, guarda en Room, banner ámbar |
-    | 403 | key que existe pero el operador la **revocó** (`avl_users.is_active=false`) o vehículo bloqueado | detiene el tracking |
-    | 404 | recurso inexistente (login: código válido con documento/patente que no coinciden) | — |
-    | 409 | conflicto idempotente (viaje ya cerrado / ya hay uno en curso) | lo trata como éxito |
-    | 422 | payload inválido | **no reintenta** ese ítem |
-    | 429 | rate limit (solo login) | pide esperar (`Retry-After`) |
-    | 500 | error del servidor o tenant mal aprovisionado | reintenta después |
+    | 401 | Key ausente o desconocida (typo, base cambiada) | Sigue trackeando y guardando en Room; muestra el aviso "Revisá tus credenciales" |
+    | 403 | Key conocida pero desactivada por el operador | **Detiene el tracking** y bloquea el botón de inicio |
 
-    Todas las respuestas de error tienen la forma `{ "error": "<tipo>", "message": "<texto>" }`.
+    ## Formato de error
 
-    ## Vocabulario de eventos
-    Todo código de evento lleva prefijo `MOB_`. Ver el esquema `EventCode`.
+    Todos los errores responden `{"error": "<codigo>", "message": "<texto>"}`, a veces con
+    campos extra (`index`, `tripId`, `status`, `max`, `received`). Valores de `error`:
+    `invalid_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`,
+    `unprocessable_entity`, `too_many_requests`, `server_error`.
+
+    Excepción: el 500 de login por tenant mal aprovisionado responde solo `{"error": "<texto>"}`.
+
+    ## Reglas de reintento de la app
+
+    - **2xx**: el ítem se marca sincronizado en Room.
+    - **422**: el ítem (o el lote entero) se **descarta** y no se reintenta.
+    - **Cualquier otro código o sin red**: queda en Room y WorkManager reintenta.
   contact:
-    name: Rusertech Seguridad & Logística
+    name: Rusertech
 servers:
-  - url: https://rusertechmobileapi.vercel.app
-    description: Producción (Vercel, región gru1)
-  - url: http://localhost:3000
-    description: Desarrollo local (npm run dev)
-
+- url: https://rusertechmobileapi.vercel.app
+  description: Producción (Vercel, región gru1)
+- url: http://localhost:3000
+  description: Desarrollo local (npm run dev)
 tags:
-  - name: Autenticación
-  - name: Telemetría
-  - name: Viajes
-  - name: Fotos de carga
-  - name: Operación
-
+- name: 1. Identificación
+  description: Alta del conductor en el teléfono.
+- name: 2. Telemetría y eventos
+  description: Puntos GPS, heartbeats y eventos MOB_* (todos viajan como HubRawPayload).
+- name: 3. Viajes
+  description: Crear, consultar y cerrar el viaje del vehículo.
+- name: 4. Fotos de carga
+  description: Subida de fotos (multipart).
+- name: 5. Servicios externos
+  description: |
+    Llamadas de la app a servicios públicos de terceros, **no** a la API de Rusertech.
+    Se documentan para tener la lista completa de lo que la app consume.
+- name: Operación
+  description: Endpoints que la app no usa.
 security:
-  - HubApiKey: []
-
+- HubApiKey: []
 paths:
   /api/v1/mobile/login:
     post:
-      tags: [Autenticación]
-      operationId: login
-      summary: Login del conductor (DNI + patente + código de activación)
+      tags:
+      - 1. Identificación
+      operationId: AuthApi.login
+      summary: Registrar al conductor en el teléfono (DNI + patente + código)
       description: |
-        Único endpoint sin `X-Hub-Api-Key`. Valida el código contra
-        `mobile_activation_codes` (vigente si `revoked_at is null and expires_at > now()`),
-        verifica documento y patente, y devuelve las credenciales del avl_user
-        compartido `Rusertech_Mobile` del tenant.
+        **Método de la app:** `AuthApi.login(request: LoginRequest): Response<LoginResponse>`
 
-        - Normalización: `documentId` con trim; `plate` en mayúsculas sin espacios
-          extremos; `activationCode` en mayúsculas.
-        - El primer login exitoso marca `mobile_activation_codes.used_at`
-          (no bloquea reusos).
-        - Cada intento, exitoso o no, queda en `mobile_login_attempts`.
-        - Rate limit: 5 fallos por documento+patente o 20 por IP en 15 min.
-        - `config` (configuración operativa del tenant) se **omite** si el tenant
-          no tiene fila en `tenant_mobile_config`; la app usa sus defaults.
+        **Cuándo:** el conductor completa la pantalla de registro. Si el primer intento
+        falla, la app reintenta una vez con el código tal como se tipeó (sin normalizar).
+
+        **Qué hace la API:**
+        1. Busca el código en `mobile_activation_codes` (solo por código).
+        2. Verifica vigencia (`revoked_at`, `expires_at`), DNI y patente.
+        3. Devuelve las credenciales del avl_user compartido `Rusertech_Mobile` del tenant
+           y la configuración operativa (`tenant_mobile_config`) si existe.
+        4. Marca `used_at` en el primer uso y registra el intento en `mobile_login_attempts`.
+
+        **Normalización:** `documentId` sin espacios al borde, `plate` en mayúsculas,
+        `activationCode` en mayúsculas.
+
+        **Límite:** 5 fallos por DNI + patente, o 20 por IP, en 15 minutos → 429.
+
+        **Qué hace la app con la respuesta:**
+
+        | Código | Mensaje al conductor | Efecto |
+        |---|---|---|
+        | 200 | — | Guarda DNI, patente, `avlUserCode`, `apiKey` y `config` en DataStore |
+        | 401 | "Código de activación inválido o expirado" | Queda en la pantalla de registro |
+        | 403 | "Conductor o vehículo no asociado a este operador" | Ídem |
+        | 404 | "Documento o patente no encontrados" | Ídem |
+        | 429 | "Demasiados intentos, esperá unos minutos" | Ídem |
+        | 422 u otro | "El backend rechazó los datos enviados" | Ídem |
+
+        ```bash
+        curl -X POST https://rusertechmobileapi.vercel.app/api/v1/mobile/login \
+          -H "Content-Type: application/json" \
+          -d '{"documentId":"12345678","plate":"FFT540","activationCode":"RUT-7K2P9Q"}'
+        ```
       security: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/LoginRequest' }
-            example: { documentId: "12345678", plate: "FFT540", activationCode: "RUTA2648" }
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            examples:
+              normal:
+                summary: Registro normal
+                value:
+                  documentId: '12345678'
+                  plate: FFT540
+                  activationCode: RUT-7K2P9Q
+              sinNormalizar:
+                summary: Tal como lo tipea el conductor (la API normaliza)
+                value:
+                  documentId: ' 12345678 '
+                  plate: fft540
+                  activationCode: rut-7k2p9q
       responses:
         '200':
           description: Credenciales emitidas.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/LoginResponse' }
-              example:
-                avlUserCode: Rusertech_Mobile
-                apiKey: rtec_xxxxxxxxxxxxxxxxxxxxxxxx
-                config:
-                  heartbeatIntervalMinutes: 5
-                  stopThresholdMinutes: 5
-                  intervalMovingSeconds: 5
-                  intervalIdleSeconds: 30
-                  minDisplacementMeters: 10
-                  maxAccuracyMeters: 50
-                  autoResumeMinutes: 3
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+              examples:
+                conConfig:
+                  summary: Tenant con configuración operativa
+                  value:
+                    avlUserCode: Rusertech_Mobile
+                    apiKey: rtec_xxxxxxxxxxxxxxxxxxxxxxxx
+                    config:
+                      heartbeatIntervalMinutes: 5
+                      stopThresholdMinutes: 5
+                      intervalMovingSeconds: 5
+                      intervalIdleSeconds: 30
+                      minDisplacementMeters: 10
+                      maxAccuracyMeters: 50
+                      autoResumeMinutes: 3
+                sinConfig:
+                  summary: Tenant sin fila en tenant_mobile_config (la clave config no viene)
+                  value:
+                    avlUserCode: Rusertech_Mobile
+                    apiKey: rtec_xxxxxxxxxxxxxxxxxxxxxxxx
         '401':
           description: Código inexistente, revocado o expirado (indistinguibles a propósito).
-          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: unauthorized
+                message: Código de activación inválido o expirado
         '403':
-          description: avl_user del vehículo o `Rusertech_Mobile` desactivado (revocación deliberada).
-          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+          description: El avl_user del vehículo, o el `Rusertech_Mobile` del tenant, está desactivado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: forbidden
+                message: Conductor o vehículo no asociado a este operador
         '404':
-          description: El código existe pero documento o patente no coinciden.
-          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+          description: El código es válido pero el DNI o la patente no son los de ese código.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: not_found
+                message: Documento o patente no encontrados
         '422':
-          description: Falta `documentId`, `plate` o `activationCode`.
-          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+          description: Falta un campo o el body no es JSON.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: unprocessable_entity
+                message: activationCode es obligatorio
         '429':
-          description: Demasiados intentos fallidos.
+          description: Demasiados intentos fallidos. El header `Retry-After` dice cuántos segundos esperar.
           headers:
             Retry-After:
-              description: Segundos hasta que se levanta el bloqueo.
-              schema: { type: integer }
-          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+              schema:
+                type: integer
+              example: 540
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: too_many_requests
+                message: Demasiados intentos, esperá unos minutos
         '500':
-          description: Error del servidor, o tenant sin avl_user `Rusertech_Mobile`.
-          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
-
+          description: |
+            El tenant no tiene el avl_user `Rusertech_Mobile`. **Ojo:** este body no trae `message`.
+          content:
+            application/json:
+              example:
+                error: 'Tenant sin avl_user ''Rusertech_Mobile'': contactá al operador'
   /api/v1/telemetry/ingest:
     post:
-      tags: [Telemetría]
-      operationId: ingestPoint
-      summary: Ingesta de UN punto o evento (camino rápido del SOS)
+      tags:
+      - 2. Telemetría y eventos
+      operationId: TrackingApi.ingest
+      summary: Enviar UN punto GPS o UN evento
       description: |
-        Inserta un `HubRawPayload` en `telemetry` (el payload completo se guarda
-        tal cual en `raw_payload`). Si trae `Code` y un `TripId` válido del
-        tenant, además crea la fila en `trip_events` y, para los códigos de
-        estado, actualiza `trips.driver_state`. Todo en una transacción.
+        **Método de la app:** `TrackingApi.ingest(apiKey, payload: HubRawPayload): Response<Unit>`
 
-        **Deduplicación**: un punto con el mismo vehículo, `Date` y `Code`
-        se descarta sin error (`duplicates: 1`). La API agrega
-        `MobileCode` al `raw_payload` si no viene: esa clave activa el índice
-        de dedupe del carril mobile.
+        **Cuándo:** apenas se guarda en Room un punto (o un evento), la app intenta enviarlo
+        de inmediato. Si falla, no hace nada más: el ítem queda en Room y lo manda
+        `ingestBatch` en el próximo ciclo del SyncWorker. Es el camino rápido del SOS.
 
-        **Avisos**: los eventos que escucha algún canal de
-        `mobile_alert_channels` (o `MOB_SOS`, siempre) disparan email/webhook
-        **después** de responder; nunca demoran la respuesta.
+        **Un punto y un evento son el mismo payload:** el evento lleva `Code` (`MOB_*`) y,
+        opcionalmente, `Meta`. Ver el schema `HubRawPayload` y la tabla `EventCode`.
+
+        **Qué hace la API:**
+        1. Resuelve `Asset` (patente) → vehículo del tenant. Si no existe → 422.
+        2. Inserta en `telemetry` (con `on conflict do nothing`: un reenvío no duplica).
+        3. Si trae `Code` y `TripId` de un viaje del tenant: inserta en `trip_events` y,
+           si el código cambia el estado, actualiza `trips.driver_state`.
+        4. Responde, y **después** manda los avisos (email/webhook) configurados.
+
+        **Respuesta y app:** 200 → marca sincronizado. Cualquier otra cosa → queda en Room.
+        La app no lee el body de la respuesta.
+
+        ```bash
+        curl -X POST https://rusertechmobileapi.vercel.app/api/v1/telemetry/ingest \
+          -H "Content-Type: application/json" -H "X-Hub-Api-Key: rtec_xxx" \
+          -d '{"User_avl":"Rusertech_Mobile","Asset":"FFT540","MobileCode":"Rusertech_Mobile",
+               "DriverDNI":"12345678","Latitude":-34.6107271,"Longitude":-58.454102,
+               "Date":"2026-12-05T19:02:55.191Z","Speed":13.5,"Course":222,"Ignition":1,
+               "Battery":85,"Code":null,"Shipment":null,
+               "TripId":"41362390-31be-45a3-9a52-e133a5c745ee","DriverState":"en_route","Meta":null}'
+        ```
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/HubRawPayload' }
+            schema:
+              $ref: '#/components/schemas/HubRawPayload'
             examples:
-              punto:
-                summary: Punto de telemetría (sin evento)
+              puntoEnMarcha:
+                summary: Punto GPS en marcha, con viaje
                 value:
                   User_avl: Rusertech_Mobile
                   Asset: FFT540
                   MobileCode: Rusertech_Mobile
-                  DriverDNI: "12345678"
-                  Latitude: -34.6258
-                  Longitude: -58.4847
-                  Date: "2026-12-05T14:13:45.123Z"
-                  Speed: 42.5
-                  Course: 181
+                  DriverDNI: '12345678'
+                  Latitude: -34.6107271
+                  Longitude: -58.454102
+                  Date: '2026-12-05T19:02:55.191Z'
+                  Speed: 13.48
+                  Course: 222
                   Ignition: 1
-                  Battery: 96
+                  Battery: 85
                   Code: null
                   Shipment: null
-                  TripId: 88e3decd-0000-4000-8000-000000000000
+                  TripId: 41362390-31be-45a3-9a52-e133a5c745ee
                   DriverState: en_route
                   Meta: null
-              evento:
-                summary: Evento con metadata (checkpoint)
+              puntoLibre:
+                summary: Punto GPS detenido, Seguimiento Libre (sin viaje)
                 value:
                   User_avl: Rusertech_Mobile
                   Asset: FFT540
                   MobileCode: Rusertech_Mobile
-                  DriverDNI: "12345678"
-                  Latitude: -34.6258
-                  Longitude: -58.4847
-                  Date: "2026-12-05T14:13:55.000Z"
+                  DriverDNI: '12345678'
+                  Latitude: -34.62576
+                  Longitude: -58.484744
+                  Date: '2026-12-05T15:31:18.374Z'
+                  Speed: 0
+                  Course: 0
+                  Ignition: 0
+                  Battery: 90
+                  Code: null
+                  Shipment: null
+                  TripId: null
+                  DriverState: en_route
+                  Meta: null
+              heartbeat:
+                summary: Heartbeat (punto de presencia sin fix nuevo)
+                value:
+                  User_avl: Rusertech_Mobile
+                  Asset: FFT540
+                  MobileCode: Rusertech_Mobile
+                  DriverDNI: '12345678'
+                  Latitude: -34.62576
+                  Longitude: -58.484744
+                  Date: '2026-12-05T15:36:18.000Z'
+                  Speed: 0
+                  Course: 0
+                  Ignition: 0
+                  Battery: 89
+                  Code: null
+                  Shipment: null
+                  TripId: null
+                  DriverState: stopped_authorized
+                  Meta:
+                    heartbeat: 'true'
+                    staleLocation: 'true'
+                    staleAgeSeconds: '300'
+              sos:
+                summary: Evento SOS
+                value:
+                  User_avl: Rusertech_Mobile
+                  Asset: FFT540
+                  MobileCode: Rusertech_Mobile
+                  DriverDNI: '12345678'
+                  Latitude: -34.6107271
+                  Longitude: -58.454102
+                  Date: '2026-12-05T18:52:10.412Z'
                   Speed: 0
                   Course: 0
                   Ignition: 1
-                  Battery: 96
-                  Code: MOB_CHKPT
-                  TripId: 88e3decd-0000-4000-8000-000000000000
+                  Battery: 85
+                  Code: MOB_SOS
+                  Shipment: null
+                  TripId: 41362390-31be-45a3-9a52-e133a5c745ee
                   DriverState: en_route
-                  Meta: { tipo: peaje }
+                  Meta:
+                    battery: '85'
+                    network: online
+              checkpoint:
+                summary: Evento Checkpoint (peaje)
+                value:
+                  User_avl: Rusertech_Mobile
+                  Asset: FFT540
+                  MobileCode: Rusertech_Mobile
+                  DriverDNI: '12345678'
+                  Latitude: -34.6421
+                  Longitude: -58.4312
+                  Date: '2026-12-05T18:55:02.118Z'
+                  Speed: 0
+                  Course: 0
+                  Ignition: 1
+                  Battery: 84
+                  Code: MOB_CHKPT
+                  Shipment: null
+                  TripId: 41362390-31be-45a3-9a52-e133a5c745ee
+                  DriverState: en_route
+                  Meta:
+                    tipo: peaje
+              paradaSanitaria:
+                summary: Declarar parada sanitaria
+                value:
+                  User_avl: Rusertech_Mobile
+                  Asset: FFT540
+                  MobileCode: Rusertech_Mobile
+                  DriverDNI: '12345678'
+                  Latitude: -34.6502
+                  Longitude: -58.4455
+                  Date: '2026-12-05T18:46:19.007Z'
+                  Speed: 0
+                  Course: 0
+                  Ignition: 1
+                  Battery: 86
+                  Code: MOB_STOP_SANIT
+                  Shipment: null
+                  TripId: 41362390-31be-45a3-9a52-e133a5c745ee
+                  DriverState: stopped_sanitary
+                  Meta:
+                    lugar: estación de servicio
+              reanudacionAuto:
+                summary: Reanudación automática por distancia
+                value:
+                  User_avl: Rusertech_Mobile
+                  Asset: FFT540
+                  MobileCode: Rusertech_Mobile
+                  DriverDNI: '12345678'
+                  Latitude: -34.6471
+                  Longitude: -58.4398
+                  Date: '2026-12-05T18:48:32.551Z'
+                  Speed: 0
+                  Course: 0
+                  Ignition: 1
+                  Battery: 86
+                  Code: MOB_RESUME
+                  Shipment: null
+                  TripId: 41362390-31be-45a3-9a52-e133a5c745ee
+                  DriverState: en_route
+                  Meta:
+                    auto: 'true'
+                    criterio: distancia
+              paradaNoDeclarada:
+                summary: Parada no declarada (MOB_STOP, señal de seguridad)
+                value:
+                  User_avl: Rusertech_Mobile
+                  Asset: FFT540
+                  MobileCode: Rusertech_Mobile
+                  DriverDNI: '12345678'
+                  Latitude: -34.6612
+                  Longitude: -58.4691
+                  Date: '2026-12-05T19:20:41.300Z'
+                  Speed: 0
+                  Course: 0
+                  Ignition: 1
+                  Battery: 80
+                  Code: MOB_STOP
+                  Shipment: null
+                  TripId: 41362390-31be-45a3-9a52-e133a5c745ee
+                  DriverState: en_route
+                  Meta:
+                    stop_duration_seconds: '305'
+              eventoSinFix:
+                summary: Evento sin GPS (última posición conocida)
+                value:
+                  User_avl: Rusertech_Mobile
+                  Asset: FFT540
+                  MobileCode: Rusertech_Mobile
+                  DriverDNI: '12345678'
+                  Latitude: -34.6107271
+                  Longitude: -58.454102
+                  Date: '2026-12-05T19:05:12.880Z'
+                  Speed: 0
+                  Course: 0
+                  Ignition: 1
+                  Battery: 83
+                  Code: MOB_INCIDENT
+                  Shipment: null
+                  TripId: 41362390-31be-45a3-9a52-e133a5c745ee
+                  DriverState: en_route
+                  Meta:
+                    categoria: tercero
+                    staleLocation: 'true'
+                    staleAgeSeconds: '137'
       responses:
         '200':
-          description: Persistido (o descartado por duplicado, también 200).
+          description: Recibido. `inserted` = 1 si es nuevo, 0 si ya estaba (duplicado). Ambos son éxito.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/IngestResult' }
-              example: { inserted: 1, duplicates: 0 }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+              schema:
+                $ref: '#/components/schemas/IngestResult'
+              examples:
+                nuevo:
+                  summary: Punto nuevo
+                  value:
+                    inserted: 1
+                    duplicates: 0
+                reenvio:
+                  summary: Reenvío de un punto que ya estaba
+                  value:
+                    inserted: 0
+                    duplicates: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '422':
-          description: |
-            Payload inválido: falta `Asset`/`Date`/`Latitude`/`Longitude`,
-            tipos incorrectos, `Code` sin prefijo `MOB_`, `TripId` no UUID, o
-            patente no registrada en el tenant de la key.
-          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
-        '500': { $ref: '#/components/responses/ServerError' }
-
+          description: Payload inválido o patente no registrada. La app no lo reintenta.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                patente:
+                  summary: Patente de otro tenant
+                  value:
+                    error: unprocessable_entity
+                    message: 'Patente no registrada para este operador: ABC123'
+                codigo:
+                  summary: Código sin prefijo MOB_
+                  value:
+                    error: unprocessable_entity
+                    message: 'Code debe llevar prefijo MOB_: recibido "SOS"'
+                fecha:
+                  summary: Fecha inválida
+                  value:
+                    error: unprocessable_entity
+                    message: 'Date no es ISO-8601 válido: 05/12/2026'
+                coordenadas:
+                  summary: Latitud fuera de rango
+                  value:
+                    error: unprocessable_entity
+                    message: Latitude debe ser un número entre -90 y 90
+                trip:
+                  summary: TripId que no es UUID
+                  value:
+                    error: unprocessable_entity
+                    message: TripId debe ser un UUID válido o null
+        '500':
+          $ref: '#/components/responses/ServerError'
   /api/v1/telemetry/ingest/batch:
     post:
-      tags: [Telemetría]
-      operationId: ingestBatch
-      summary: Ingesta por lote (máx. 50 puntos)
+      tags:
+      - 2. Telemetría y eventos
+      operationId: TrackingApi.ingestBatch
+      summary: Enviar la cola offline (lote de 1 a 50 payloads)
       description: |
-        Mismo procesamiento que `/ingest` para un array. El lote es
-        **todo o nada**: si un ítem es inválido se rechaza el lote entero con
-        422 y el `index` del ítem. Duplicados (en la base o dentro del mismo
-        lote) no son error: se cuentan en `duplicates`. Responde 200 aunque
-        todo el lote sea duplicado.
+        **Método de la app:** `TrackingApi.ingestBatch(apiKey, payload: List<HubRawPayload>): Response<Unit>`
+
+        **Cuándo:** SyncWorker (WorkManager), en cada ciclo con red. La app manda **por separado**:
+        - los puntos pendientes, de a 50 (`LocationRepository.syncPending`);
+        - los eventos pendientes, de a 30 (`EventRepository.syncPending`).
+
+        Los eventos encolados sin posición (`awaitingFix`) no se mandan hasta el primer fix.
+
+        **Qué hace la API:** lo mismo que `ingest`, para todo el lote y en **una transacción**.
+        Si un ítem es inválido, el lote entero se rechaza con 422 y `index` = posición del ítem.
+        Ítems repetidos dentro del lote se insertan una sola vez.
+
+        **Respuesta y app:**
+
+        | Código | Qué hace la app |
+        |---|---|
+        | 200 | Marca todo el lote como sincronizado (también si `inserted` = 0: ya estaban) |
+        | 422 | **Descarta el lote entero** (hasta 50 puntos o 30 eventos) y lo registra en el log |
+        | Otro | Deja el lote en Room; el próximo ciclo lo reintenta |
+
+        ```bash
+        curl -X POST https://rusertechmobileapi.vercel.app/api/v1/telemetry/ingest/batch \
+          -H "Content-Type: application/json" -H "X-Hub-Api-Key: rtec_xxx" \
+          -d '[{...HubRawPayload...},{...HubRawPayload...}]'
+        ```
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: array
+              minItems: 1
               maxItems: 50
-              items: { $ref: '#/components/schemas/HubRawPayload' }
+              items:
+                $ref: '#/components/schemas/HubRawPayload'
+            examples:
+              puntos:
+                summary: Tres puntos de la cola offline
+                value:
+                - User_avl: Rusertech_Mobile
+                  Asset: FFT540
+                  MobileCode: Rusertech_Mobile
+                  DriverDNI: '12345678'
+                  Latitude: -34.6107271
+                  Longitude: -58.454102
+                  Date: '2026-12-05T19:02:55.191Z'
+                  Speed: 13.48
+                  Course: 222
+                  Ignition: 1
+                  Battery: 85
+                  Code: null
+                  Shipment: null
+                  TripId: 41362390-31be-45a3-9a52-e133a5c745ee
+                  DriverState: en_route
+                  Meta: null
+                - User_avl: Rusertech_Mobile
+                  Asset: FFT540
+                  MobileCode: Rusertech_Mobile
+                  DriverDNI: '12345678'
+                  Latitude: -34.62576
+                  Longitude: -58.484744
+                  Date: '2026-12-05T15:31:18.374Z'
+                  Speed: 0
+                  Course: 0
+                  Ignition: 0
+                  Battery: 90
+                  Code: null
+                  Shipment: null
+                  TripId: null
+                  DriverState: en_route
+                  Meta: null
+                - User_avl: Rusertech_Mobile
+                  Asset: FFT540
+                  MobileCode: Rusertech_Mobile
+                  DriverDNI: '12345678'
+                  Latitude: -34.62576
+                  Longitude: -58.484744
+                  Date: '2026-12-05T15:36:18.000Z'
+                  Speed: 0
+                  Course: 0
+                  Ignition: 0
+                  Battery: 89
+                  Code: null
+                  Shipment: null
+                  TripId: null
+                  DriverState: stopped_authorized
+                  Meta:
+                    heartbeat: 'true'
+                    staleLocation: 'true'
+                    staleAgeSeconds: '300'
+              eventos:
+                summary: Eventos pendientes (parada sanitaria y su reanudación)
+                value:
+                - User_avl: Rusertech_Mobile
+                  Asset: FFT540
+                  MobileCode: Rusertech_Mobile
+                  DriverDNI: '12345678'
+                  Latitude: -34.6502
+                  Longitude: -58.4455
+                  Date: '2026-12-05T18:46:19.007Z'
+                  Speed: 0
+                  Course: 0
+                  Ignition: 1
+                  Battery: 86
+                  Code: MOB_STOP_SANIT
+                  Shipment: null
+                  TripId: 41362390-31be-45a3-9a52-e133a5c745ee
+                  DriverState: stopped_sanitary
+                  Meta:
+                    lugar: estación de servicio
+                - User_avl: Rusertech_Mobile
+                  Asset: FFT540
+                  MobileCode: Rusertech_Mobile
+                  DriverDNI: '12345678'
+                  Latitude: -34.6471
+                  Longitude: -58.4398
+                  Date: '2026-12-05T18:48:32.551Z'
+                  Speed: 0
+                  Course: 0
+                  Ignition: 1
+                  Battery: 86
+                  Code: MOB_RESUME
+                  Shipment: null
+                  TripId: 41362390-31be-45a3-9a52-e133a5c745ee
+                  DriverState: en_route
+                  Meta:
+                    auto: 'true'
+                    criterio: distancia
       responses:
         '200':
-          description: Lote procesado.
+          description: Lote procesado. `received` = ítems enviados; `inserted` + `duplicates` = `received`.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/BatchIngestResult' }
-              example: { received: 3, inserted: 2, duplicates: 1 }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+              schema:
+                $ref: '#/components/schemas/BatchIngestResult'
+              examples:
+                nuevos:
+                  summary: Todo nuevo
+                  value:
+                    received: 3
+                    inserted: 3
+                    duplicates: 0
+                reenvio:
+                  summary: Lote que ya se había mandado
+                  value:
+                    received: 3
+                    inserted: 0
+                    duplicates: 3
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '422':
-          description: Body no es array, lote > 50 (`max`, `received`) o ítem inválido (`index`).
+          description: Lote rechazado entero. `index` indica el ítem inválido.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-              example: { error: unprocessable_entity, message: "Date no es ISO-8601 válido: ayer", index: 1 }
-        '500': { $ref: '#/components/responses/ServerError' }
-
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                item:
+                  summary: Un ítem inválido
+                  value:
+                    error: unprocessable_entity
+                    message: Latitude debe ser un número entre -90 y 90
+                    index: 7
+                patente:
+                  summary: Patente no registrada
+                  value:
+                    error: unprocessable_entity
+                    message: 'Patente no registrada para este operador: ABC123'
+                    index: 0
+                tamano:
+                  summary: Más de 50 ítems
+                  value:
+                    error: unprocessable_entity
+                    message: El lote supera el máximo de 50 puntos
+                    max: 50
+                    received: 61
+                noArray:
+                  summary: El body no es un array
+                  value:
+                    error: unprocessable_entity
+                    message: El body debe ser un array de HubRawPayload
+        '500':
+          $ref: '#/components/responses/ServerError'
   /api/v1/trips:
     post:
-      tags: [Viajes]
-      operationId: createTrip
-      summary: Crear viaje (devuelve el tripId del servidor)
+      tags:
+      - 3. Viajes
+      operationId: TripApi.createTrip
+      summary: Crear un viaje
       description: |
-        Crea la fila en `trips` con `status = 'EN_CURSO'`, `driver_state = 'en_route'`,
-        `trip_type = 'planned'` (default de la base), `actual_start = now()`,
-        `planned_start = now()` y `planned_end = now() + plannedHours`.
-        Si no viene `plannedHours` se asumen **8 h** y queda registrado en
-        `trips.metadata_json` (`{"duracion_asumida_horas": 8, ...}`).
-        `created_by_user_id` es el usuario de sistema `mobile@system.rusertech`.
-        `cargoType` se antepone a `notes` ("Carga: X. …").
+        **Método de la app:** `TripApi.createTrip(apiKey, request: CreateTripRequest): Response<TripResponse>`
 
-        Un solo viaje en curso por vehículo (índice
-        `trips_one_in_progress_per_vehicle`): un segundo intento devuelve 409
-        con el viaje existente para que el cliente lo adopte.
+        **Cuándo:** el conductor toca "Iniciar viaje". **Requiere red**: el viaje se guarda en el
+        teléfono solo con el `tripId` real que devuelve el servidor (no hay viajes offline).
+
+        **Qué hace la API:**
+        1. Resuelve `vehicleId` (patente) y `driverId` (DNI) del tenant.
+        2. Inserta en `trips` con `status = EN_CURSO`, `driver_state = en_route`,
+           `planned_start = now()`, `planned_end = now() + plannedHours`,
+           `name = "Viaje móvil FFT540 05/12 15:45"`. `cargoType` se antepone a `notes`
+           ("Carga: Granos. ...").
+        3. Si el vehículo ya tiene un viaje en curso, no crea otro: devuelve 409 con ese viaje.
+
+        **Respuesta y app:**
+
+        | Código | Qué hace la app |
+        |---|---|
+        | 200 | Guarda el viaje (`tripId`) y pasa a la pantalla de viaje |
+        | 409 | **Adopta** el viaje existente (`tripId` del body) como si lo hubiera creado |
+        | 401 | "Credencial inválida. Revisá tu registro." |
+        | 403 | "El operador bloqueó este vehículo". **Atención:** la app trata todo 403 como revocación y además detiene el tracking |
+        | 422 | "El backend rechazó los datos del viaje" |
+
+        ```bash
+        curl -X POST https://rusertechmobileapi.vercel.app/api/v1/trips \
+          -H "Content-Type: application/json" -H "X-Hub-Api-Key: rtec_xxx" \
+          -d '{"vehicleId":"FFT540","driverId":"12345678","originAddress":"Depósito Lugano",
+               "destinationAddress":"Puerto de Buenos Aires, Dársena D","cargoType":"Contenedor 40",
+               "notes":"Turno 16 h","plannedHours":4}'
+        ```
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/CreateTripRequest' }
-            example:
-              vehicleId: FFT540
-              driverId: "12345678"
-              originAddress: Depósito Central
-              destinationAddress: Puerto
-              cargoType: Electrónica
-              notes: Carga frágil
-              plannedHours: 6
+            schema:
+              $ref: '#/components/schemas/CreateTripRequest'
+            examples:
+              completo:
+                summary: 'Lo que manda la app hoy (sin coordenadas: la app no geocodifica)'
+                value:
+                  vehicleId: FFT540
+                  driverId: '12345678'
+                  originAddress: Depósito Lugano
+                  originLat: null
+                  originLng: null
+                  destinationAddress: Puerto de Buenos Aires, Dársena D
+                  destinationLat: null
+                  destinationLng: null
+                  cargoType: Contenedor 40
+                  notes: Turno 16 h
+                  plannedHours: 4
+              minimo:
+                summary: Mínimo aceptado
+                value:
+                  vehicleId: FFT540
+                  driverId: '12345678'
       responses:
         '200':
           description: Viaje creado.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/TripResponse' }
-              example: { tripId: 88e3decd-0000-4000-8000-000000000000, status: active }
-        '401': { $ref: '#/components/responses/Unauthorized' }
+              schema:
+                $ref: '#/components/schemas/TripResponse'
+              example:
+                tripId: 41362390-31be-45a3-9a52-e133a5c745ee
+                status: active
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Key revocada, o vehículo bloqueado por el operador (`vehicles.is_blocked`).
-          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
-        '409':
-          description: El vehículo ya tiene un viaje en curso. Devuelve ese viaje.
+          description: El operador bloqueó el vehículo (`vehicles.is_blocked`). El `message` es el motivo cargado por el operador.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/TripConflict' }
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: forbidden
+                message: Vehículo en taller hasta el 10/12
+        '409':
+          description: El vehículo ya tiene un viaje en curso. Trae su `tripId` para adoptarlo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripConflict'
+              example:
+                error: conflict
+                message: El vehículo ya tiene un viaje en curso
+                tripId: 41362390-31be-45a3-9a52-e133a5c745ee
+                status: active
         '422':
-          description: Falta patente o DNI, `plannedHours` fuera de 2/4/6/10/12, patente o conductor no registrados.
-          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+          description: Datos inválidos, o patente/DNI no registrados en el tenant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                patente:
+                  summary: Patente no registrada
+                  value:
+                    error: unprocessable_entity
+                    message: 'Patente no registrada para este operador: FFT540'
+                conductor:
+                  summary: DNI no registrado
+                  value:
+                    error: unprocessable_entity
+                    message: Conductor no registrado por el operador
+                horas:
+                  summary: plannedHours fuera del selector
+                  value:
+                    error: unprocessable_entity
+                    message: plannedHours debe ser uno de 2/4/6/10/12
+                faltante:
+                  summary: Falta la patente
+                  value:
+                    error: unprocessable_entity
+                    message: vehicleId (patente) es obligatorio
         '500':
-          description: El tenant no tiene el usuario de sistema `mobile@system.rusertech`.
-          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
-
+          description: Falta el usuario de sistema `mobile@system.rusertech` en el tenant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: server_error
+                message: El operador no tiene configurado el usuario de sistema mobile
   /api/v1/trips/active:
     get:
-      tags: [Viajes]
-      operationId: getActiveTrip
-      summary: Viaje en curso de una patente
+      tags:
+      - 3. Viajes
+      operationId: TripApi.getActiveTrip
+      summary: Consultar el viaje en curso de una patente
       description: |
-        Devuelve el viaje con status `EN_CURSO` (o el heredado `in_progress`)
-        de la patente, o **`null` con 200** (no 204) si no hay ninguno.
+        **Método de la app:** `TripApi.getActiveTrip(apiKey, plate: String): Response<TripResponse?>`
+
+        **Cuándo:** al abrir la app (Splash), con red, para reconciliar el viaje guardado en el teléfono.
+
+        **Respuesta:** 200 siempre que la key sea válida. El body es el viaje o el literal `null`
+        (no 204: la app espera un body).
+
+        **Qué hace la app:**
+        - servidor `null` y teléfono con viaje → borra el viaje local;
+        - servidor con viaje y teléfono sin viaje, o con otro `tripId` → adopta el del servidor;
+        - error o sin red → no toca nada.
+
+        Solo cuenta como "en curso" el estado `EN_CURSO` (o el heredado `in_progress`).
+
+        ```bash
+        curl "https://rusertechmobileapi.vercel.app/api/v1/trips/active?plate=FFT540" \
+          -H "X-Hub-Api-Key: rtec_xxx"
+        ```
       parameters:
-        - name: plate
-          in: query
-          required: true
-          schema: { type: string, example: FFT540 }
+      - name: plate
+        in: query
+        required: true
+        description: Patente (se normaliza a mayúsculas).
+        schema:
+          type: string
+        example: FFT540
       responses:
         '200':
-          description: Viaje en curso o null.
+          description: El viaje en curso, o `null`.
           content:
             application/json:
               schema:
                 oneOf:
-                  - $ref: '#/components/schemas/TripResponse'
-                  - type: 'null'
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+                - $ref: '#/components/schemas/TripResponse'
+                - type: 'null'
+              examples:
+                conViaje:
+                  summary: Hay viaje en curso
+                  value:
+                    tripId: 41362390-31be-45a3-9a52-e133a5c745ee
+                    status: active
+                sinViaje:
+                  summary: No hay viaje en curso
+                  value: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '422':
-          description: Falta el parámetro `plate`.
-          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
-
+          description: Falta `plate`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: unprocessable_entity
+                message: El parámetro plate es obligatorio
   /api/v1/trips/{tripId}/complete:
     post:
-      tags: [Viajes]
-      operationId: completeTrip
-      summary: Cerrar viaje (idempotente)
+      tags:
+      - 3. Viajes
+      operationId: TripApi.completeTrip
+      summary: Finalizar un viaje (idempotente)
       description: |
-        Pasa el viaje a `status = 'FINALIZADO'`, `actual_end = now()` y
-        `driver_state = null`, en una transacción. Sin body.
+        **Método de la app:** `TripApi.completeTrip(apiKey, tripId: String): Response<TripResponse>`
+
+        **Cuándo:** el conductor toca "Finalizar viaje". Si no hay red o falla, la app guarda el
+        `tripId` como `PENDING_TRIP_CLOSE` y el SyncWorker lo reintenta al inicio de cada ciclo.
+
+        **Qué hace la API:** pasa el viaje a `FINALIZADO`, con `actual_end = now()` y
+        `driver_state = null`. Llamarlo dos veces es seguro.
+
+        **Respuesta y app:** 200, 409 y 404 → la app da el viaje por cerrado y limpia el
+        pendiente. Otro código → lo reintenta.
+
+        No hay body de entrada.
+
+        ```bash
+        curl -X POST https://rusertechmobileapi.vercel.app/api/v1/trips/41362390-31be-45a3-9a52-e133a5c745ee/complete \
+          -H "X-Hub-Api-Key: rtec_xxx"
+        ```
       parameters:
-        - name: tripId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
+      - name: tripId
+        in: path
+        required: true
+        description: UUID del viaje (el que devolvió `createTrip`).
+        schema:
+          type: string
+          format: uuid
+        example: 41362390-31be-45a3-9a52-e133a5c745ee
       responses:
         '200':
           description: Cerrado ahora.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/TripResponse' }
-              example: { tripId: 88e3decd-0000-4000-8000-000000000000, status: completed }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+              schema:
+                $ref: '#/components/schemas/TripResponse'
+              example:
+                tripId: 41362390-31be-45a3-9a52-e133a5c745ee
+                status: completed
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
-          description: El viaje no existe en el tenant (la app lo trata como cerrado).
-          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+          description: No existe en este tenant. La app lo da por cerrado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: not_found
+                message: Viaje no encontrado
         '409':
-          description: Ya estaba cerrado o cancelado (la app lo trata como éxito).
-          content: { application/json: { schema: { $ref: '#/components/schemas/TripConflict' } } }
+          description: Ya estaba cerrado (o cancelado). La app lo trata como éxito.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripConflict'
+              example:
+                error: conflict
+                message: El viaje ya estaba cerrado
+                tripId: 41362390-31be-45a3-9a52-e133a5c745ee
+                status: completed
         '422':
-          description: tripId no es UUID.
-          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
-
+          description: '`tripId` no es un UUID.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: unprocessable_entity
+                message: tripId debe ser un UUID válido
   /api/v1/trips/attachments:
     post:
-      tags: [Fotos de carga]
-      operationId: uploadAttachment
-      summary: Subir foto de carga (multipart, ≤ 2 MB)
+      tags:
+      - 4. Fotos de carga
+      operationId: AttachmentApi.uploadAttachment
+      summary: Subir una foto de carga
       description: |
-        Sube la imagen al bucket privado `cargo-photos` en
-        `{tenant_id}/{PATENTE}/{yyyy-MM}/{uuid}.{ext}` y crea la fila en
-        `trip_attachments`. Devuelve una URL firmada de 10 minutos.
-        El viaje es opcional: si `tripId` no pertenece al tenant, la foto se
-        guarda sin viaje.
+        **Método de la app:**
+        `AttachmentApi.uploadAttachment(apiKey, plate, type, driverDocument, tripId?, notes?, latitude?, longitude?, file): Response<AttachmentUploadResponse>`
+
+        **Cuándo:** el conductor saca la foto; la app la comprime a ≤ 500 KB (JPEG), la guarda en
+        Room y AttachmentSyncWorker la sube (hasta 10 por ciclo). Las partes nulas no se envían.
+
+        **Qué hace la API:**
+        1. Sube el archivo al bucket privado `cargo-photos`, en `{tenant}/{PATENTE}/{yyyy-MM}/{uuid}.jpg`.
+        2. Inserta en `trip_attachments`.
+        3. Si `tripId` no es de este tenant, guarda la foto **sin** viaje (no falla).
+
+        **Respuesta y app:** 200 → marca subida y borra la copia local. 422 → la descarta, no la
+        reintenta. Otro código → la reintenta en el próximo ciclo.
+
+        ```bash
+        curl -X POST https://rusertechmobileapi.vercel.app/api/v1/trips/attachments \
+          -H "X-Hub-Api-Key: rtec_xxx" \
+          -F "plate=FFT540" -F "type=CARGO_START" -F "driverDocument=12345678" \
+          -F "tripId=41362390-31be-45a3-9a52-e133a5c745ee" -F "notes=Precinto 004512" \
+          -F "latitude=-34.6612" -F "longitude=-58.4691" \
+          -F "file=@foto.jpg;type=image/jpeg"
+        ```
       requestBody:
         required: true
         content:
           multipart/form-data:
-            schema: { $ref: '#/components/schemas/AttachmentUpload' }
+            schema:
+              $ref: '#/components/schemas/AttachmentUpload'
             encoding:
-              file: { contentType: 'image/jpeg, image/png, image/webp' }
+              file:
+                contentType: image/jpeg
+            examples:
+              conViaje:
+                summary: Foto de inicio de carga, dentro de un viaje
+                value:
+                  plate: FFT540
+                  type: CARGO_START
+                  driverDocument: '12345678'
+                  tripId: 41362390-31be-45a3-9a52-e133a5c745ee
+                  notes: Precinto 004512
+                  latitude: '-34.6612'
+                  longitude: '-58.4691'
+                  file: (binario JPEG)
+              sinViaje:
+                summary: Foto fuera de un viaje y sin posición
+                value:
+                  plate: FFT540
+                  type: OTHER
+                  driverDocument: '12345678'
+                  file: (binario JPEG)
       responses:
         '200':
-          description: Foto guardada.
+          description: Subida. `url` es una URL firmada válida 10 minutos (puede ser `null` si la firma falla; la subida igual fue exitosa).
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AttachmentResponse' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+              schema:
+                $ref: '#/components/schemas/AttachmentResponse'
+              example:
+                id: 9b1f0c7e-3a52-4d0b-8f63-2c1e5d7a4b90
+                url: https://rudaqsfgjorryuqayqyd.supabase.co/storage/v1/object/sign/cargo-photos/....jpg?token=...
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '422':
-          description: No es multipart, falta `file`/`plate`/`type`, archivo vacío o > 2 MB, tipo no soportado, `tripId` no UUID o patente no registrada.
-          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
-        '500': { $ref: '#/components/responses/ServerError' }
+          description: Archivo o campos inválidos. La app descarta la foto.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                sinArchivo:
+                  summary: Falta la parte file
+                  value:
+                    error: unprocessable_entity
+                    message: Falta el archivo en el campo "file"
+                grande:
+                  summary: Más de 2 MB
+                  value:
+                    error: unprocessable_entity
+                    message: El archivo supera el máximo de 2 MB
+                formato:
+                  summary: Formato no soportado
+                  value:
+                    error: unprocessable_entity
+                    message: 'Tipo de imagen no soportado: image/heic'
+                patente:
+                  summary: Patente no registrada
+                  value:
+                    error: unprocessable_entity
+                    message: 'Patente no registrada para este operador: FFT540'
+                tipo:
+                  summary: Falta type
+                  value:
+                    error: unprocessable_entity
+                    message: type es obligatorio
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /search:
+    servers:
+    - url: https://nominatim.openstreetmap.org
+      description: Nominatim (OpenStreetMap). Servicio público de terceros.
+    get:
+      tags:
+      - 5. Servicios externos
+      operationId: MapApi.searchNominatim
+      summary: Buscar direcciones (Nominatim)
+      description: |
+        **Método de la app:** `MapApi.searchNominatim(query: String, format = "json", limit = 10): List<NominatimResponse>`
 
+        **Cuándo:** el conductor escribe en el buscador del mapa.
+
+        **No es la API de Rusertech** ni usa la key. La app manda el header
+        `User-Agent: Rusertech-Mobile/1.0 (operaciones@rusertech.com)` (Nominatim lo exige
+        y bloquea IPs por encima de ~1 pedido por segundo).
+
+        La app solo lee `place_id`, `lat`, `lon` y `display_name`; ignora el resto.
+
+        ```bash
+        curl "https://nominatim.openstreetmap.org/search?q=Dársena%20D%20Buenos%20Aires&format=json&limit=10" \
+          -H "User-Agent: Rusertech-Mobile/1.0 (operaciones@rusertech.com)"
+        ```
+      security: []
+      parameters:
+      - name: q
+        in: query
+        required: true
+        schema:
+          type: string
+        example: Dársena D Buenos Aires
+      - name: format
+        in: query
+        schema:
+          type: string
+          default: json
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          default: 10
+      responses:
+        '200':
+          description: Lista de lugares (puede venir vacía).
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/NominatimResponse'
+              example:
+              - place_id: 123456789
+                lat: '-34.5843'
+                lon: '-58.3768'
+                display_name: Dársena D, Retiro, Buenos Aires, Argentina
+  /reverse:
+    servers:
+    - url: https://nominatim.openstreetmap.org
+      description: Nominatim (OpenStreetMap). Servicio público de terceros.
+    get:
+      tags:
+      - 5. Servicios externos
+      operationId: MapApi.reverseNominatim
+      summary: Dirección de una coordenada (Nominatim)
+      description: |
+        **Método de la app:** `MapApi.reverseNominatim(lat, lon, format = "json"): NominatimReverseResponse`
+
+        **Cuándo:** para mostrar la dirección de la posición actual, **solo si falla el Geocoder
+        de Android**. Limitado por desplazamiento, nunca por cada fix. Mismo `User-Agent`.
+
+        ```bash
+        curl "https://nominatim.openstreetmap.org/reverse?lat=-34.6107&lon=-58.4541&format=json" \
+          -H "User-Agent: Rusertech-Mobile/1.0 (operaciones@rusertech.com)"
+        ```
+      security: []
+      parameters:
+      - name: lat
+        in: query
+        required: true
+        schema:
+          type: number
+        example: -34.6107
+      - name: lon
+        in: query
+        required: true
+        schema:
+          type: number
+        example: -58.4541
+      - name: format
+        in: query
+        schema:
+          type: string
+          default: json
+      responses:
+        '200':
+          description: La app solo lee `display_name`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NominatimReverseResponse'
+              example:
+                display_name: Avenida Rivadavia 6200, Flores, Buenos Aires, Argentina
+  /route/v1/driving/{coordinates}:
+    servers:
+    - url: https://router.project-osrm.org
+      description: OSRM público. Servicio de terceros.
+    get:
+      tags:
+      - 5. Servicios externos
+      operationId: MapApi.getRoute
+      summary: Ruta en auto entre dos puntos (OSRM)
+      description: |
+        **Método de la app:** `MapApi.getRoute(url: String, overview = "full"): OsrmResponse`
+
+        **Cuándo:** el conductor elige un destino en el mapa y la app dibuja la ruta.
+        La app arma la URL completa: `.../route/v1/driving/{lon1},{lat1};{lon2},{lat2}`
+        (**longitud primero**).
+
+        ```bash
+        curl "https://router.project-osrm.org/route/v1/driving/-58.4541,-34.6107;-58.3768,-34.5843?overview=full"
+        ```
+      security: []
+      parameters:
+      - name: coordinates
+        in: path
+        required: true
+        description: '`{lon1},{lat1};{lon2},{lat2}`: origen y destino, longitud primero.'
+        schema:
+          type: string
+        example: -58.4541,-34.6107;-58.3768,-34.5843
+      - name: overview
+        in: query
+        schema:
+          type: string
+          default: full
+      responses:
+        '200':
+          description: '`code` = `Ok` si hay ruta. La app usa `routes[0]`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OsrmResponse'
+              example:
+                code: Ok
+                routes:
+                - geometry: n~lqEzbtcJ...
+                  duration: 1260.4
+                  distance: 9840.7
   /api/v1/health:
     get:
-      tags: [Operación]
+      tags:
+      - Operación
       operationId: health
-      summary: Gate de despliegue
+      summary: Verificación de despliegue (no la usa la app)
       description: |
-        Verifica contra la base que existan las tablas, columnas e índices que
-        la API escribe, el usuario de sistema, el avl_user `Rusertech_Mobile`
-        activo y las variables de entorno. Requiere key (no expone el esquema).
+        Comprueba contra la base real que existan las columnas, índices, usuario de sistema,
+        avl_user `Rusertech_Mobile` y variables de entorno que la API necesita.
+        Requiere `X-Hub-Api-Key`: sin key responde 401.
+
+        ```bash
+        curl https://rusertechmobileapi.vercel.app/api/v1/health -H "X-Hub-Api-Key: rtec_xxx"
+        ```
       responses:
         '200':
           description: Todo en orden.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Health' }
-              example: { ok: true, tenantId: 9146xxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx, bucket: cargo-photos, problems: [] }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                ok: true
+                tenantId: 5f0c2a1e-8d4b-4c7a-9e21-3b6f8a0d1c45
+                bucket: cargo-photos
+                problems: []
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '503':
-          description: Deploy no listo; `problems` lista qué falta por nombre.
+          description: Falta algo. `problems` lo detalla.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Health' }
-
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                ok: false
+                tenantId: 5f0c2a1e-8d4b-4c7a-9e21-3b6f8a0d1c45
+                bucket: cargo-photos
+                problems:
+                - falta env var RESEND_API_KEY
 webhooks:
   alertaEvento:
     post:
-      summary: Aviso de evento a un canal webhook del tenant
+      summary: Aviso de evento que la API envía al sistema del cliente
       description: |
-        Para cada evento cuyo código figure en `mobile_alert_channels.notify_codes`
-        de un canal `channel_type = 'webhook'` activo, la API hace un POST a
-        `target` **después** de responder la ingesta. Timeout 5 s, 1 reintento.
-        Si el canal tiene `secret`, el header `X-Rusertech-Signature` lleva el
-        HMAC-SHA256 en hexadecimal del body crudo.
+        **No lo llama la app.** Lo manda la API, después de responder un `ingest`, a cada URL
+        configurada en `mobile_alert_channels` (`channel_type = 'webhook'`) cuyo `notify_codes`
+        incluya el código del evento.
+
+        - Firma: header `X-Rusertech-Signature` = HMAC-SHA256 en hexadecimal del body crudo,
+          con el `secret` del canal. Si el canal no tiene `secret`, no se envía el header.
+        - Timeout 5 s, un reintento. El receptor debe responder 2xx.
+        - Solo sale para eventos **nuevos** (un reenvío duplicado no vuelve a avisar).
+
+        Verificación en el receptor (Node):
+        ```js
+        const sig = crypto.createHmac('sha256', SECRET).update(rawBody).digest('hex');
+        const valido = crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(req.headers['x-rusertech-signature']));
+        ```
       parameters:
-        - name: X-Rusertech-Signature
-          in: header
-          required: false
-          schema: { type: string, description: 'HMAC-SHA256 hex del body con el secret del canal' }
+      - name: X-Rusertech-Signature
+        in: header
+        required: false
+        schema:
+          type: string
+        example: 3f6c1d0a9b8e7f5c4d2a1b0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e
       requestBody:
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/AlertWebhookPayload' }
+            schema:
+              $ref: '#/components/schemas/AlertWebhookPayload'
+            example:
+              code: MOB_SOS
+              plate: FFT540
+              driverDni: '12345678'
+              latitude: -34.6107271
+              longitude: -58.454102
+              timestamp: '2026-12-05T18:52:10.412Z'
+              tripId: 41362390-31be-45a3-9a52-e133a5c745ee
       responses:
         '200':
-          description: Cualquier 2xx se considera entregado.
-
+          description: El receptor lo aceptó.
 components:
   securitySchemes:
     HubApiKey:
       type: apiKey
       in: header
       name: X-Hub-Api-Key
-      description: api_key del avl_user `Rusertech_Mobile` del tenant (la devuelve el login).
-
+      description: '`apiKey` que devuelve `login` (la del avl_user `Rusertech_Mobile` del tenant).'
   responses:
     Unauthorized:
-      description: Header ausente o API Key desconocida. NO es revocación.
+      description: Falta la key o no existe. La app sigue trackeando y muestra "Revisá tus credenciales".
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/Error' }
-          example: { error: unauthorized, message: API Key desconocida }
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            sinHeader:
+              summary: Sin header
+              value:
+                error: unauthorized
+                message: Falta el header X-Hub-Api-Key
+            desconocida:
+              summary: Key desconocida
+              value:
+                error: unauthorized
+                message: API Key desconocida
     Forbidden:
-      description: API Key conocida pero revocada por el operador.
+      description: La key existe pero el operador la desactivó. La app detiene el tracking.
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/Error' }
-          example: { error: forbidden, message: Credencial revocada por el operador }
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: forbidden
+            message: Credencial revocada por el operador
     ServerError:
-      description: Error no capturado (nunca expone el stack).
+      description: Error no previsto. La app reintenta.
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/Error' }
-          example: { error: server_error, message: Error del servidor }
-
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: server_error
+            message: Error del servidor
   schemas:
     Error:
       type: object
-      required: [error, message]
+      required:
+      - error
+      - message
       properties:
         error:
           type: string
-          enum: [invalid_request, unauthorized, forbidden, not_found, conflict, unprocessable_entity, too_many_requests, server_error]
-        message: { type: string }
-        index: { type: integer, description: 'Batch: posición del ítem inválido (base 0).' }
-        max: { type: integer, description: 'Batch: tamaño máximo permitido.' }
-        received: { type: integer, description: 'Batch: tamaño recibido.' }
-
+          enum:
+          - invalid_request
+          - unauthorized
+          - forbidden
+          - not_found
+          - conflict
+          - unprocessable_entity
+          - too_many_requests
+          - server_error
+        message:
+          type: string
+          description: Texto en español para logs o para mostrar.
+        index:
+          type: integer
+          description: Solo en el batch
+          posición (desde 0) del ítem inválido.: null
+        max:
+          type: integer
+        received:
+          type: integer
     LoginRequest:
       type: object
-      required: [documentId, plate, activationCode]
+      required:
+      - documentId
+      - plate
+      - activationCode
       properties:
-        documentId: { type: string, description: DNI del conductor (drivers.document). }
-        plate: { type: string, description: Patente (vehicles.plate). Se normaliza a mayúsculas. }
-        activationCode: { type: string, description: 'mobile_activation_codes.activation_code. Se normaliza a mayúsculas.' }
-
+        documentId:
+          type: string
+          description: DNI del conductor (`drivers.document`).
+          example: '12345678'
+        plate:
+          type: string
+          description: Patente (`vehicles.plate`). Se pasa a mayúsculas.
+          example: FFT540
+        activationCode:
+          type: string
+          description: Código que da el operador (`mobile_activation_codes.activation_code`). Se pasa a mayúsculas.
+          example: RUT-7K2P9Q
     LoginResponse:
       type: object
-      required: [avlUserCode, apiKey]
+      required:
+      - avlUserCode
+      - apiKey
       properties:
-        avlUserCode: { type: string, example: Rusertech_Mobile }
-        apiKey: { type: string, description: Valor para el header X-Hub-Api-Key. }
-        config: { $ref: '#/components/schemas/OperationalConfig' }
-
+        avlUserCode:
+          type: string
+          description: Siempre `Rusertech_Mobile`. La app lo manda en `User_avl` y `MobileCode`.
+          example: Rusertech_Mobile
+        apiKey:
+          type: string
+          description: Va en `X-Hub-Api-Key` en todos los demás métodos.
+          example: rtec_xxxxxxxxxxxxxxxxxxxxxxxx
+        config:
+          $ref: '#/components/schemas/OperationalConfig'
     OperationalConfig:
       type: object
       description: |
-        Configuración operativa del tenant (tabla `tenant_mobile_config`).
-        Opcional: si falta, la app usa sus defaults (los mismos valores del ejemplo).
-      required: [heartbeatIntervalMinutes, stopThresholdMinutes, intervalMovingSeconds, intervalIdleSeconds, minDisplacementMeters, maxAccuracyMeters, autoResumeMinutes]
+        Configuración del tracking por tenant (`tenant_mobile_config`). **Opcional**: si no viene,
+        o falta un campo, la app usa sus valores por defecto (los de la columna "default").
       properties:
-        heartbeatIntervalMinutes: { type: integer, minimum: 1, maximum: 120, default: 5, description: Máximo silencio con tracking activo antes de un punto de presencia. }
-        stopThresholdMinutes: { type: integer, minimum: 1, maximum: 120, default: 5, description: Minutos detenido sin declarar antes de MOB_STOP. }
-        intervalMovingSeconds: { type: integer, minimum: 1, maximum: 300, default: 5, description: Muestreo GPS en movimiento. }
-        intervalIdleSeconds: { type: integer, minimum: 1, maximum: 600, default: 30, description: Muestreo GPS detenido. }
-        minDisplacementMeters: { type: integer, minimum: 0, maximum: 500, default: 10, description: Desplazamiento mínimo para persistir un punto. }
-        maxAccuracyMeters: { type: integer, minimum: 5, maximum: 1000, default: 50, description: Precisión máxima aceptada de un fix. }
-        autoResumeMinutes: { type: integer, minimum: 1, maximum: 60, default: 3, description: Movimiento continuo que reanuda solo una parada declarada. }
-
+        heartbeatIntervalMinutes:
+          type: integer
+          minimum: 1
+          maximum: 120
+          default: 5
+          description: Máximo tiempo sin mandar un punto (si no hay fix
+          manda un heartbeat).: null
+        stopThresholdMinutes:
+          type: integer
+          minimum: 1
+          maximum: 120
+          default: 5
+          description: Minutos detenido sin declarar para emitir MOB_STOP.
+        intervalMovingSeconds:
+          type: integer
+          minimum: 1
+          maximum: 300
+          default: 5
+          description: Intervalo GPS en movimiento.
+        intervalIdleSeconds:
+          type: integer
+          minimum: 1
+          maximum: 600
+          default: 30
+          description: Intervalo GPS detenido.
+        minDisplacementMeters:
+          type: number
+          minimum: 0
+          maximum: 500
+          default: 10
+          description: Desplazamiento mínimo para guardar un punto.
+        maxAccuracyMeters:
+          type: number
+          minimum: 5
+          maximum: 1000
+          default: 50
+          description: Fixes con precisión peor que esto se descartan.
+        autoResumeMinutes:
+          type: integer
+          minimum: 1
+          maximum: 60
+          default: 3
+          description: Minutos en marcha con parada declarada para reanudar solo (MOB_RESUME automático).
     HubRawPayload:
       type: object
       description: |
-        Formato de punto/evento, con nombres de campo en PascalCase (mismo
-        formato que los equipos GPS del HUB). El objeto **completo** se guarda en
-        `telemetry.raw_payload` (JSONB); los campos reconocidos además se
-        copian a columnas tipadas. Se aceptan claves adicionales.
-      required: [Asset, Date, Latitude, Longitude]
-      additionalProperties: true
-      properties:
-        Asset: { type: string, description: 'Patente. Debe existir en vehicles del tenant de la key; si no, 422. → telemetry.vehicle_id' }
-        Date: { type: string, format: date-time, description: 'Hora del fix, ISO-8601 (la app manda UTC con milisegundos). → telemetry."timestamp". Rango aceptado por la base: 2020-01-01 a 2035-01-01.' }
-        Latitude: { type: number, minimum: -90, maximum: 90, description: '→ telemetry.latitude' }
-        Longitude: { type: number, minimum: -180, maximum: 180, description: '→ telemetry.longitude' }
-        Speed: { type: [number, 'null'], description: 'Velocidad en **km/h** (la app convierte de m/s). → telemetry.speed_kmh' }
-        Course: { type: [number, 'null'], description: 'Rumbo en grados. Se redondea y normaliza a 0..359. → telemetry.heading_degrees' }
-        Ignition:
-          description: 'Contacto: 1, 0, true, false o null. → telemetry.ignition. **En la app es inferido** (1 si velocidad > 0), no es la ignición real del vehículo.'
-          oneOf:
-            - type: integer
-              enum: [0, 1]
-            - type: boolean
-            - type: 'null'
-        Battery: { type: [number, 'null'], description: 'Batería del teléfono en %. → telemetry.battery_pct' }
-        Code:
-          description: 'Código de evento (prefijo MOB_ obligatorio) o null para un punto común. → telemetry.provider_code y trip_events.event_type'
-          oneOf:
-            - $ref: '#/components/schemas/EventCode'
-            - type: 'null'
-        DriverDNI: { type: [string, 'null'], description: 'DNI del conductor. Va al cuerpo de los avisos.' }
-        TripId: { type: [string, 'null'], format: uuid, description: 'Viaje (trips.id) o null en Seguimiento Libre. Si no pertenece al tenant, el punto se guarda igual pero sin trip_events.' }
-        DriverState:
-          description: Estado operativo declarado vigente al momento del punto. Solo informativo en el payload; trips.driver_state se actualiza por los códigos de transición.
-          oneOf:
-            - $ref: '#/components/schemas/DriverState'
-            - type: 'null'
-        MobileCode: { type: [string, 'null'], description: 'Marca de origen mobile. Si falta, la API la agrega con el avlUserCode. Su PRESENCIA activa el índice de dedupe del carril mobile.' }
-        User_avl: { type: [string, 'null'], description: 'Informativo; la API usa el avl_user de la key, no este campo.' }
-        Shipment: { type: [string, 'null'], description: 'Notas del evento (texto libre). Solo en raw_payload.' }
-        Meta:
-          type: [object, 'null']
-          additionalProperties: true
-          description: |
-            Metadata del evento. Solo en raw_payload (y copiada a
-            trip_events.metadata_json dentro de raw). Claves usadas por la app:
-            `tipo` (MOB_CHKPT), `categoria` (MOB_INCIDENT), `lugar`
-            (MOB_STOP_SANIT), `referencia` (MOB_WAYPOINT), `stop_duration_seconds`
-            (MOB_STOP), `auto` y `criterio` (MOB_RESUME automático), `battery_level`
-            (MOB_LOWBAT), `battery` y `network` (MOB_SOS), `heartbeat`,
-            `staleLocation` y `staleAgeSeconds` (punto de presencia sin fix nuevo).
-            Valores siempre string.
+        Un punto GPS o un evento. **Mismo formato para los dos**: el evento lleva `Code`.
+        Los nombres van en PascalCase. La API guarda el JSON completo en `telemetry.raw_payload`
+        (y en `trip_events.metadata_json` si es un evento con viaje).
 
-    EventCode:
-      type: string
-      description: |
-        | Código | Etiqueta | Severidad en trip_events | Cambia trips.driver_state |
+        **Valores por tipo de envío** (lo que manda la app en cada caso):
+
+        | Campo | Punto GPS | Heartbeat | Evento |
         |---|---|---|---|
-        | MOB_SOS | Pedido de ayuda (SOS) | critical | — |
-        | MOB_STOP | Parada no declarada (automático) | warning | — |
-        | MOB_COMM | Solicitud de contacto | info | — |
-        | MOB_CHKPT | Checkpoint | info | — |
-        | MOB_INCIDENT | Incidente | info | — |
-        | MOB_LOWBAT | Batería baja (automático, ≤ 15 %) | info | — |
-        | MOB_WAYPOINT | Destino intermedio | info | stopped_waypoint |
-        | MOB_STOP_AUTH | Parada autorizada | info | stopped_authorized |
-        | MOB_STOP_SANIT | Parada sanitaria | info | stopped_sanitary |
-        | MOB_RESUME | Reanudación de viaje | info | en_route |
-        La API acepta cualquier string con prefijo `MOB_`; estos son los que emite la app.
-      enum: [MOB_SOS, MOB_STOP, MOB_COMM, MOB_CHKPT, MOB_INCIDENT, MOB_LOWBAT, MOB_WAYPOINT, MOB_STOP_AUTH, MOB_STOP_SANIT, MOB_RESUME]
+        | `Speed` | velocidad del GPS × 3,6 (km/h); 0 si el fix no trae velocidad | ídem del último fix | siempre 0 |
+        | `Course` | rumbo del GPS | ídem | siempre 0 |
+        | `Ignition` | 1 si `Speed` > 0, si no 0 (inferido, no es el contacto real) | ídem | siempre 1 |
+        | `Code` | null | null | `MOB_*` |
+        | `Meta` | null | `{heartbeat, staleLocation, staleAgeSeconds}` | según el evento (ver `EventCode`) |
+        | `Date` | hora del fix | hora del heartbeat | hora en que se tocó el botón o se detectó |
+      required:
+      - Asset
+      - Date
+      - Latitude
+      - Longitude
+      properties:
+        User_avl:
+          type: string
+          description: '`avlUserCode` del login (`Rusertech_Mobile`). La API no lo usa para autenticar.'
+          example: Rusertech_Mobile
+        Asset:
+          type: string
+          description: '**Obligatorio.** Patente. Tiene que existir en el tenant de la key → `telemetry.vehicle_id`.'
+          example: FFT540
+        MobileCode:
+          type: string
+          description: 'Marca de fila mobile (`avlUserCode`). Si no viene, la API la agrega: es la que activa el índice `telemetry_mobile_dedupe`.'
+          example: Rusertech_Mobile
+        DriverDNI:
+          type: string
+          description: DNI del conductor registrado.
+          example: '12345678'
+        Latitude:
+          type: number
+          minimum: -90
+          maximum: 90
+          description: '**Obligatorio.** → `telemetry.latitude`.'
+          example: -34.6107271
+        Longitude:
+          type: number
+          minimum: -180
+          maximum: 180
+          description: '**Obligatorio.** → `telemetry.longitude`.'
+          example: -58.454102
+        Date:
+          type: string
+          format: date-time
+          description: '**Obligatorio.** ISO-8601 en UTC con milisegundos → `telemetry.timestamp`. Debe estar entre 2020 y 2035.'
+          example: '2026-12-05T19:02:55.191Z'
+        Speed:
+          type:
+          - number
+          - 'null'
+          description: km/h → `telemetry.speed_kmh`. Ver «Valores por tipo de envío».
+          example: 13.5
+        Course:
+          type:
+          - number
+          - 'null'
+          description: Grados. La API lo redondea a 0..359 → `telemetry.heading_degrees`.
+          example: 222
+        Ignition:
+          type:
+          - integer
+          - 'null'
+          enum:
+          - 0
+          - 1
+          - null
+          description: → `telemetry.ignition`. Inferido por la app (ver «Valores por tipo de envío»). También acepta true/false.
+          example: 1
+        Battery:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+          maximum: 100
+          description: Batería del **teléfono** en % → `telemetry.battery_pct`.
+          example: 85
+        Code:
+          $ref: '#/components/schemas/EventCode'
+        Shipment:
+          type:
+          - string
+          - 'null'
+          description: Notas del evento. Hoy la app no lo completa (siempre null).
+          example: null
+        TripId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: Viaje activo, o null en Seguimiento Libre. Si no es un viaje del tenant, el punto se guarda igual pero el evento no va a `trip_events`.
+          example: 41362390-31be-45a3-9a52-e133a5c745ee
+        DriverState:
+          $ref: '#/components/schemas/DriverState'
+        Meta:
+          type:
+          - object
+          - 'null'
+          additionalProperties:
+            type: string
+          description: |
+            Detalle del evento. **Todos los valores son strings.** Claves por evento en `EventCode`.
+            Claves que puede llevar cualquier evento:
+            - `staleLocation: "true"` + `staleAgeSeconds: "<s>"`: no había fix; va la última posición conocida.
+            - `queuedUntilFix: "true"`: no había ninguna posición; se envió recién con el primer fix.
+          example:
+            lugar: estación de servicio
+    EventCode:
+      type:
+      - string
+      - 'null'
+      description: |
+        Código de evento (`telemetry.provider_code`, `trip_events.event_type`). null en puntos GPS.
+        Cualquier valor sin prefijo `MOB_` → 422.
 
+        | Code | Qué es | Quién lo genera | Meta | Severidad | Cambia `driver_state` a |
+        |---|---|---|---|---|---|
+        | `MOB_SOS` | Pedido de ayuda | Botón SOS | `battery`, `network` (online/offline) | critical | — |
+        | `MOB_COMM` | Solicitud de contacto | Botón | — | info | — |
+        | `MOB_CHKPT` | Checkpoint | Botón | `tipo`: control policial / peaje / báscula / otro | info | — |
+        | `MOB_INCIDENT` | Incidente | Botón | `categoria`: propio / tercero | info | — |
+        | `MOB_STOP` | Parada **no** declarada (señal de seguridad) | Automático: detenido más de `stopThresholdMinutes` sin declarar | `stop_duration_seconds` | warning | — |
+        | `MOB_LOWBAT` | Batería baja | Automático: batería ≤ 15 %, como mucho cada 30 min | `battery_level` | info | — |
+        | `MOB_WAYPOINT` | Destino intermedio | Botón de estado | `referencia` (texto libre, opcional) | info | `stopped_waypoint` |
+        | `MOB_STOP_AUTH` | Parada autorizada | Botón de estado | — | info | `stopped_authorized` |
+        | `MOB_STOP_SANIT` | Parada sanitaria | Botón de estado | `lugar`: baño público / estación de servicio / otro | info | `stopped_sanitary` |
+        | `MOB_RESUME` | Reanudación | Botón "Reanudar", o automático | manual: —; automático: `auto: "true"`, `criterio`: tiempo / distancia; al crear viaje desde una parada: `origen: "creacion_de_viaje"` | info | `en_route` |
+      enum:
+      - MOB_SOS
+      - MOB_COMM
+      - MOB_CHKPT
+      - MOB_INCIDENT
+      - MOB_STOP
+      - MOB_LOWBAT
+      - MOB_WAYPOINT
+      - MOB_STOP_AUTH
+      - MOB_STOP_SANIT
+      - MOB_RESUME
+      - null
+      example: null
     DriverState:
-      type: string
-      enum: [en_route, stopped_waypoint, stopped_authorized, stopped_sanitary]
-
+      type:
+      - string
+      - 'null'
+      enum:
+      - en_route
+      - stopped_waypoint
+      - stopped_authorized
+      - stopped_sanitary
+      - null
+      description: |
+        Estado operativo del conductor **al momento del envío** (no de la captura: un punto
+        guardado offline sale con el estado vigente cuando se sincroniza). La API no lo usa para
+        `trips.driver_state`: ese lo cambian solo los eventos de la tabla `EventCode`.
+      example: en_route
     IngestResult:
       type: object
-      required: [inserted, duplicates]
+      required:
+      - inserted
+      - duplicates
       properties:
-        inserted: { type: integer }
-        duplicates: { type: integer }
-
+        inserted:
+          type: integer
+          enum:
+          - 0
+          - 1
+        duplicates:
+          type: integer
+          enum:
+          - 0
+          - 1
     BatchIngestResult:
       type: object
-      required: [received, inserted, duplicates]
+      required:
+      - received
+      - inserted
+      - duplicates
       properties:
-        received: { type: integer }
-        inserted: { type: integer }
-        duplicates: { type: integer }
-
+        received:
+          type: integer
+          description: Ítems en el lote.
+        inserted:
+          type: integer
+          description: Ítems nuevos guardados.
+        duplicates:
+          type: integer
+          description: Ítems que ya estaban (mismo vehículo + `Date` + `Code`) o repetidos dentro del lote.
     CreateTripRequest:
       type: object
-      description: 'vehicleId es la PATENTE y driverId el DNI: la API resuelve los UUID. Alias aceptados: plate y driverDocument.'
-      required: [vehicleId, driverId]
+      required:
+      - vehicleId
+      - driverId
       properties:
-        vehicleId: { type: string, description: Patente. }
-        driverId: { type: string, description: DNI del conductor (debe existir en drivers del tenant). }
-        originAddress: { type: [string, 'null'] }
-        originLat: { type: [number, 'null'] }
-        originLng: { type: [number, 'null'] }
-        destinationAddress: { type: [string, 'null'] }
-        destinationLat: { type: [number, 'null'] }
-        destinationLng: { type: [number, 'null'] }
-        cargoType: { type: [string, 'null'], description: 'Se antepone a notes ("Carga: X.").' }
-        notes: { type: [string, 'null'] }
+        vehicleId:
+          type: string
+          description: '**Patente**, no UUID (la API resuelve el vehículo). También acepta `plate`.'
+          example: FFT540
+        driverId:
+          type: string
+          description: '**DNI**, no UUID (la API resuelve el conductor). También acepta `driverDocument`.'
+          example: '12345678'
+        originAddress:
+          type:
+          - string
+          - 'null'
+          description: → `trips.origin_address`.
+          example: Depósito Lugano
+        originLat:
+          type:
+          - number
+          - 'null'
+          description: Hoy la app manda null (no geocodifica).
+        originLng:
+          type:
+          - number
+          - 'null'
+        destinationAddress:
+          type:
+          - string
+          - 'null'
+          description: → `trips.destination_address`.
+          example: Puerto de Buenos Aires, Dársena D
+        destinationLat:
+          type:
+          - number
+          - 'null'
+        destinationLng:
+          type:
+          - number
+          - 'null'
+        cargoType:
+          type:
+          - string
+          - 'null'
+          description: 'Se guarda al inicio de `trips.notes` como "Carga: X."'
+          example: Contenedor 40
+        notes:
+          type:
+          - string
+          - 'null'
+          maxLength: 500
+          description: Texto libre (la app corta en 500).
+          example: Turno 16 h
         plannedHours:
-          description: 'Duración estimada. Si se omite, la API asume 8 h y lo registra en metadata_json. (La app siempre la manda; su default es 12.)'
-          oneOf:
-            - type: integer
-              enum: [2, 4, 6, 10, 12]
-            - type: 'null'
-
+          type:
+          - integer
+          - 'null'
+          enum:
+          - 2
+          - 4
+          - 6
+          - 10
+          - 12
+          - null
+          description: |
+            Duración estimada en horas (selector de la app; por defecto 12).
+            `planned_end = now() + plannedHours`. Si viene null, la API asume 8 h y lo deja
+            registrado en `trips.metadata_json`.
+          example: 4
     TripResponse:
       type: object
-      required: [tripId, status]
+      required:
+      - tripId
+      - status
       properties:
-        tripId: { type: string, format: uuid }
+        tripId:
+          type: string
+          format: uuid
+          example: 41362390-31be-45a3-9a52-e133a5c745ee
         status:
           type: string
-          enum: [active, completed]
-          description: 'Vocabulario del contrato, NO de la base: active = EN_CURSO; completed = cualquier otro (FINALIZADO, CANCELADO…).'
-
+          enum:
+          - active
+          - completed
+          description: 'Vocabulario de la app. En la base: `active` = EN_CURSO; `completed` = cualquier otro estado (FINALIZADO, CANCELADO...).'
     TripConflict:
-      type: object
-      required: [error, message, tripId, status]
-      properties:
-        error: { type: string, const: conflict }
-        message: { type: string }
-        tripId: { type: string, format: uuid }
-        status: { type: string, enum: [active, completed] }
-
+      allOf:
+      - $ref: '#/components/schemas/Error'
+      - type: object
+        required:
+        - tripId
+        - status
+        properties:
+          tripId:
+            type: string
+            format: uuid
+          status:
+            type: string
+            enum:
+            - active
+            - completed
     AttachmentUpload:
       type: object
-      required: [file, plate, type]
+      required:
+      - plate
+      - type
+      - file
       properties:
-        file: { type: string, format: binary, description: 'JPEG, PNG o WebP, ≤ 2 MB (la app comprime a ≤ 500 KB).' }
-        plate: { type: string, description: 'Patente (alias vehicleId).' }
-        type: { type: string, description: 'Categoría de la foto (la app usa los valores de AttachmentType, p. ej. OTHER).' }
-        tripId: { type: string, format: uuid }
-        driverDocument: { type: string, description: 'DNI (alias driverDni).' }
-        notes: { type: string }
-        latitude: { type: number }
-        longitude: { type: number }
-
+        plate:
+          type: string
+          description: Patente del tenant. También acepta `vehicleId`.
+          example: FFT540
+        type:
+          type: string
+          description: 'Categoría. La app manda una de: CARGO_START (carga, inicio), CARGO_END (carga, entrega), INCIDENT, OTHER. La API acepta cualquier texto.'
+          example: CARGO_START
+        driverDocument:
+          type: string
+          description: DNI. También acepta `driverDni`.
+          example: '12345678'
+        tripId:
+          type: string
+          format: uuid
+          description: Opcional. Si no es de este tenant, la foto se guarda sin viaje.
+        notes:
+          type: string
+          maxLength: 200
+          description: Opcional (la app corta en 200).
+          example: Precinto 004512
+        latitude:
+          type: string
+          description: Opcional. Número como texto. La app no lo manda si no conoce la posición.
+          example: '-34.6612'
+        longitude:
+          type: string
+          example: '-58.4691'
+        file:
+          type: string
+          format: binary
+          description: JPEG, PNG o WEBP, hasta 2 MB. La app siempre manda JPEG ≤ 500 KB.
     AttachmentResponse:
       type: object
-      required: [id, url]
+      required:
+      - id
       properties:
-        id: { type: string, format: uuid, description: trip_attachments.id }
-        url: { type: [string, 'null'], format: uri, description: 'URL firmada de 10 minutos (null si no se pudo firmar).' }
-
+        id:
+          type: string
+          format: uuid
+          description: '`trip_attachments.id`'
+        url:
+          type:
+          - string
+          - 'null'
+          description: URL firmada
+          válida 10 minutos.: null
     Health:
       type: object
-      required: [ok, tenantId, bucket, problems]
       properties:
-        ok: { type: boolean }
-        tenantId: { type: string, format: uuid }
-        bucket: { type: string }
-        problems: { type: array, items: { type: string } }
-
+        ok:
+          type: boolean
+        tenantId:
+          type: string
+          format: uuid
+        bucket:
+          type: string
+        problems:
+          type: array
+          items:
+            type: string
     AlertWebhookPayload:
       type: object
-      required: [code, plate, latitude, longitude, timestamp]
+      required:
+      - code
+      - plate
+      - latitude
+      - longitude
+      - timestamp
       properties:
-        code: { $ref: '#/components/schemas/EventCode' }
-        plate: { type: string }
-        driverDni: { type: [string, 'null'] }
-        latitude: { type: number }
-        longitude: { type: number }
-        timestamp: { type: string, format: date-time }
-        tripId: { type: [string, 'null'], format: uuid }
+        code:
+          $ref: '#/components/schemas/EventCode'
+        plate:
+          type: string
+        driverDni:
+          type:
+          - string
+          - 'null'
+        latitude:
+          type: number
+        longitude:
+          type: number
+        timestamp:
+          type: string
+          format: date-time
+          description: '`Date` del evento.'
+        tripId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+    NominatimResponse:
+      type: object
+      properties:
+        place_id:
+          type: integer
+        lat:
+          type: string
+          description: Latitud como texto.
+        lon:
+          type: string
+          description: Longitud como texto.
+        display_name:
+          type: string
+    NominatimReverseResponse:
+      type: object
+      properties:
+        display_name:
+          type: string
+    OsrmResponse:
+      type: object
+      properties:
+        code:
+          type: string
+          description: '`Ok` si encontró ruta.'
+        routes:
+          type: array
+          items:
+            type: object
+            properties:
+              geometry:
+                type: string
+                description: Polyline codificada.
+              duration:
+                type: number
+                description: Segundos.
+              distance:
+                type: number
+                description: Metros.
+  examples:
+    PuntoEnMarcha:
+      summary: Punto GPS en marcha, con viaje
+      value:
+        User_avl: Rusertech_Mobile
+        Asset: FFT540
+        MobileCode: Rusertech_Mobile
+        DriverDNI: '12345678'
+        Latitude: -34.6107271
+        Longitude: -58.454102
+        Date: '2026-12-05T19:02:55.191Z'
+        Speed: 13.48
+        Course: 222
+        Ignition: 1
+        Battery: 85
+        Code: null
+        Shipment: null
+        TripId: 41362390-31be-45a3-9a52-e133a5c745ee
+        DriverState: en_route
+        Meta: null
+    PuntoLibreDetenido:
+      summary: Punto GPS detenido, Seguimiento Libre
+      value:
+        User_avl: Rusertech_Mobile
+        Asset: FFT540
+        MobileCode: Rusertech_Mobile
+        DriverDNI: '12345678'
+        Latitude: -34.62576
+        Longitude: -58.484744
+        Date: '2026-12-05T15:31:18.374Z'
+        Speed: 0
+        Course: 0
+        Ignition: 0
+        Battery: 90
+        Code: null
+        Shipment: null
+        TripId: null
+        DriverState: en_route
+        Meta: null
+    Heartbeat:
+      summary: Heartbeat
+      value:
+        User_avl: Rusertech_Mobile
+        Asset: FFT540
+        MobileCode: Rusertech_Mobile
+        DriverDNI: '12345678'
+        Latitude: -34.62576
+        Longitude: -58.484744
+        Date: '2026-12-05T15:36:18.000Z'
+        Speed: 0
+        Course: 0
+        Ignition: 0
+        Battery: 89
+        Code: null
+        Shipment: null
+        TripId: null
+        DriverState: stopped_authorized
+        Meta:
+          heartbeat: 'true'
+          staleLocation: 'true'
+          staleAgeSeconds: '300'
+    EventoSOS:
+      summary: Evento SOS
+      value:
+        User_avl: Rusertech_Mobile
+        Asset: FFT540
+        MobileCode: Rusertech_Mobile
+        DriverDNI: '12345678'
+        Latitude: -34.6107271
+        Longitude: -58.454102
+        Date: '2026-12-05T18:52:10.412Z'
+        Speed: 0
+        Course: 0
+        Ignition: 1
+        Battery: 85
+        Code: MOB_SOS
+        Shipment: null
+        TripId: 41362390-31be-45a3-9a52-e133a5c745ee
+        DriverState: en_route
+        Meta:
+          battery: '85'
+          network: online
+    EventoCheckpoint:
+      summary: Checkpoint en peaje
+      value:
+        User_avl: Rusertech_Mobile
+        Asset: FFT540
+        MobileCode: Rusertech_Mobile
+        DriverDNI: '12345678'
+        Latitude: -34.6421
+        Longitude: -58.4312
+        Date: '2026-12-05T18:55:02.118Z'
+        Speed: 0
+        Course: 0
+        Ignition: 1
+        Battery: 84
+        Code: MOB_CHKPT
+        Shipment: null
+        TripId: 41362390-31be-45a3-9a52-e133a5c745ee
+        DriverState: en_route
+        Meta:
+          tipo: peaje
+    EventoParadaSanitaria:
+      summary: Declarar parada sanitaria
+      value:
+        User_avl: Rusertech_Mobile
+        Asset: FFT540
+        MobileCode: Rusertech_Mobile
+        DriverDNI: '12345678'
+        Latitude: -34.6502
+        Longitude: -58.4455
+        Date: '2026-12-05T18:46:19.007Z'
+        Speed: 0
+        Course: 0
+        Ignition: 1
+        Battery: 86
+        Code: MOB_STOP_SANIT
+        Shipment: null
+        TripId: 41362390-31be-45a3-9a52-e133a5c745ee
+        DriverState: stopped_sanitary
+        Meta:
+          lugar: estación de servicio
+    EventoReanudacionAuto:
+      summary: Reanudación automática por distancia
+      value:
+        User_avl: Rusertech_Mobile
+        Asset: FFT540
+        MobileCode: Rusertech_Mobile
+        DriverDNI: '12345678'
+        Latitude: -34.6471
+        Longitude: -58.4398
+        Date: '2026-12-05T18:48:32.551Z'
+        Speed: 0
+        Course: 0
+        Ignition: 1
+        Battery: 86
+        Code: MOB_RESUME
+        Shipment: null
+        TripId: 41362390-31be-45a3-9a52-e133a5c745ee
+        DriverState: en_route
+        Meta:
+          auto: 'true'
+          criterio: distancia
+    EventoParadaNoDeclarada:
+      summary: Parada no declarada
+      value:
+        User_avl: Rusertech_Mobile
+        Asset: FFT540
+        MobileCode: Rusertech_Mobile
+        DriverDNI: '12345678'
+        Latitude: -34.6612
+        Longitude: -58.4691
+        Date: '2026-12-05T19:20:41.300Z'
+        Speed: 0
+        Course: 0
+        Ignition: 1
+        Battery: 80
+        Code: MOB_STOP
+        Shipment: null
+        TripId: 41362390-31be-45a3-9a52-e133a5c745ee
+        DriverState: en_route
+        Meta:
+          stop_duration_seconds: '305'
+    EventoSinFix:
+      summary: Incidente sin GPS (última posición conocida)
+      value:
+        User_avl: Rusertech_Mobile
+        Asset: FFT540
+        MobileCode: Rusertech_Mobile
+        DriverDNI: '12345678'
+        Latitude: -34.6107271
+        Longitude: -58.454102
+        Date: '2026-12-05T19:05:12.880Z'
+        Speed: 0
+        Course: 0
+        Ignition: 1
+        Battery: 83
+        Code: MOB_INCIDENT
+        Shipment: null
+        TripId: 41362390-31be-45a3-9a52-e133a5c745ee
+        DriverState: en_route
+        Meta:
+          categoria: tercero
+          staleLocation: 'true'
+          staleAgeSeconds: '137'
