@@ -15,7 +15,7 @@ App Android ──POST /telemetry/ingest──▶ Mobile API ──INSERT──�
                                               │                    │ trigger trg_telemetry_fill_location → location
                                               │                    │ trigger trg_motor_encolar → motor del SaaS (solo vehículos monitoreados)
                                               ├── si Code + TripId válido ──▶ trip_events (+ trips.driver_state)
-                                              └── después de responder ──▶ email (Resend) / webhook según mobile_alert_channels
+                                              └── después de responder ──▶ email (SMTP propio o Resend) / webhook según mobile_alert_channels
 ```
 
 Identidad: la app se identifica con DNI + patente + código

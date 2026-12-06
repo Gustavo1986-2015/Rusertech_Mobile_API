@@ -13,7 +13,7 @@ Relevado de los archivos de build y del código el 06/12/2026:
 | Backend | **Next.js 14** (App Router, solo route handlers) en **TypeScript 5**, sobre **Node.js** en **Vercel** |
 | Base de datos | **PostgreSQL 17** en **Supabase** (proyecto `rudaqsfgjorryuqayqyd`, compartido con el SaaS Rusertech Web), con PostGIS |
 | Archivos | **Supabase Storage**, bucket privado `cargo-photos` |
-| Email | **Resend** (API HTTP) |
+| Email | **SMTP propio** con nodemailer; **Resend** (API HTTP) como respaldo |
 | Mapas | **OpenStreetMap**: osmdroid (mapa), Nominatim (direcciones), OSRM (rutas) |
 | GPS | **Google Play Services**: FusedLocationProvider |
 
@@ -75,7 +75,7 @@ domain/      Modelos: EventType, DriverState, AttachmentType, TrackingEvent
 data/local   Room (db/), DataStore (prefs/)
 data/remote  Interfaces Retrofit (api/), AuthInterceptor, Workers (sync/)
 data/repository  UserRepository, LocationRepository, EventRepository,
-                 TripRepository, AttachmentRepository
+                 TripRepository, AttachmentRepository, SosRepository
 service/     TrackingService (foreground service), LocationManager (GPS),
              MotionWindow, BootReceiver
 di/          Módulos Hilt: AppModule, DatabaseModule, NetworkModule
@@ -132,10 +132,11 @@ util/        Batería, red, compresión de imágenes, validadores, ajustes por f
 | pg (node-postgres) | 8.23.0 | Conexión a PostgreSQL con SQL directo, sin ORM |
 | @supabase/supabase-js | 2.112.3 | Solo para Storage: subir fotos y firmar URLs |
 | @vercel/functions | 1.6.0 | `waitUntil()`: enviar los avisos después de responder |
+| nodemailer | 10.6.3 | Envío de emails por SMTP propio |
 | react, react-dom | 18.3.1 | Requeridas por Next; no se usan |
 | typescript, @types/node, @types/pg, @types/react | 5.9.3 / 22.20.1 / 8.x / 18.x | Desarrollo |
 
-**Email:** Resend por su API HTTP (`fetch`), sin SDK.
+**Email:** `src/lib/mailer.ts`. Con `SMTP_HOST` definido envía por SMTP (nodemailer 10); si no, por la API HTTP de Resend (`fetch`, sin SDK).
 
 ### Base de datos
 
@@ -153,7 +154,9 @@ util/        Batería, red, compresión de imágenes, validadores, ajustes por f
 | `DATABASE_URL` | Base de datos (pooler, puerto 6543) |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Storage |
 | `ATTACHMENTS_BUCKET` | Bucket de fotos (por defecto `cargo-photos`) |
-| `RESEND_API_KEY`, `ALERTS_FROM_EMAIL` | Envío de emails |
+| `ALERTS_FROM_EMAIL` | Remitente de los emails |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | Servidor de correo propio (587 con STARTTLS, o 465 con `SMTP_SECURE=true`) |
+| `RESEND_API_KEY` | Respaldo: solo se usa si no hay `SMTP_HOST` |
 | `RUSERTECH_OPS_EMAIL` | Copia a operaciones |
 | `RESEND_BASE_URL` | Solo para tests locales |
 
@@ -163,7 +166,7 @@ util/        Batería, red, compresión de imágenes, validadores, ajustes por f
 src/app/api/v1/     Rutas: mobile/login, telemetry/ingest, telemetry/ingest/batch,
                     trips, trips/active, trips/[tripId]/complete, trips/attachments, health
 src/lib/            auth (key + rate limit), db (pool), payload (validación),
-                    telemetry (ingesta), trips, storage, notifier (email/webhook),
+                    telemetry (ingesta), trips, storage, notifier (avisos), mailer (SMTP/Resend),
                     http (respuestas), config (constantes del contrato)
 sql/                schema_local.sql, seed_staging.sql
 verify/             verify.sh + mock-services.mjs (verificación local)

@@ -1634,7 +1634,7 @@ Requiere `X-Hub-Api-Key`: sin key responde 401.
   "tenantId": "5f0c2a1e-8d4b-4c7a-9e21-3b6f8a0d1c45",
   "bucket": "cargo-photos",
   "problems": [
-    "falta env var RESEND_API_KEY"
+    "falta env var SMTP_HOST (o RESEND_API_KEY)"
   ]
 }
 ```

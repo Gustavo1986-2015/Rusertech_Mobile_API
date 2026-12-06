@@ -11,6 +11,15 @@ info:
     - app: repo `Rusertech_Mobile`, commit `b750cfb` (interfaces Retrofit en `data/remote/api/`);
     - API: repo `Rusertech_Mobile_API`, commit `70a9d13` (rutas en `src/app/api/v1/`).
 
+    ## Tecnología
+
+    - **App:** Android nativo en Kotlin 1.9.24 con Jetpack Compose (Material 3); minSdk 26, targetSdk 36.
+      Usa Hilt, Room, DataStore, WorkManager, FusedLocationProvider (Play Services 21.3.0),
+      Retrofit 2.11 + OkHttp 4.12 + kotlinx-serialization y osmdroid.
+    - **API:** Next.js 14 (App Router) en TypeScript 5, desplegada en Vercel (gru1). Usa `pg` contra
+      PostgreSQL de Supabase (pooler, puerto 6543), `supabase-js` solo para Storage y SMTP propio (nodemailer; Resend como respaldo) para emails.
+    - Detalle completo en `docs/TECNOLOGIA.md`.
+
     ## Métodos de la app
 
     | # | Método Kotlin | HTTP | Cuándo lo llama la app |
@@ -1264,7 +1273,7 @@ paths:
                 tenantId: 5f0c2a1e-8d4b-4c7a-9e21-3b6f8a0d1c45
                 bucket: cargo-photos
                 problems:
-                - falta env var RESEND_API_KEY
+                - falta env var SMTP_HOST (o RESEND_API_KEY)
 webhooks:
   alertaEvento:
     post:
