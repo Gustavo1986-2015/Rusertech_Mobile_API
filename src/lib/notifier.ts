@@ -3,6 +3,7 @@ import { waitUntil } from '@vercel/functions';
 import { query } from './db';
 import type { AuthContext } from './auth';
 import { alertSubject, eventLabel } from './config';
+import { sendMail } from './mailer';
 import type { NotifiableEvent } from './telemetry';
 
 /**
@@ -85,21 +86,13 @@ export async function dispatchAlerts(
 }
 
 // ---------------------------------------------------------------------
-// Email (Resend por HTTP directo, sin SDK)
+// Email (transporte en mailer.ts: SMTP propio o Resend)
 // ---------------------------------------------------------------------
 
 const mapsLink = (lat: number, lng: number) =>
   `https://www.google.com/maps?q=${lat},${lng}`;
 
 async function sendEmail(to: string, e: NotifiableEvent): Promise<void> {
-  const apiKey = process.env.RESEND_API_KEY;
-  const from = process.env.ALERTS_FROM_EMAIL;
-  if (!apiKey || !from) {
-    console.warn('[notifier] RESEND_API_KEY o ALERTS_FROM_EMAIL sin definir');
-    return;
-  }
-  const base = process.env.RESEND_BASE_URL ?? 'https://api.resend.com';
-
   const fecha = new Date(e.timestamp).toLocaleString('es-AR', {
     timeZone: 'America/Argentina/Buenos_Aires',
   });
@@ -118,23 +111,7 @@ async function sendEmail(to: string, e: NotifiableEvent): Promise<void> {
       ${e.tripId ? `<li><b>Viaje:</b> ${escapeHtml(e.tripId)}</li>` : ''}
     </ul>`;
 
-  const res = await fetchWithTimeout(`${base}/emails`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from,
-      to: [to],
-      subject,
-      html,
-    }),
-  });
-
-  if (!res.ok) {
-    throw new Error(`Resend respondió ${res.status}: ${await safeText(res)}`);
-  }
+  await sendMail({ to, subject, html });
 }
 
 // ---------------------------------------------------------------------
@@ -201,12 +178,4 @@ function escapeHtml(s: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
-}
-
-async function safeText(res: Response): Promise<string> {
-  try {
-    return (await res.text()).slice(0, 200);
-  } catch {
-    return '';
-  }
 }

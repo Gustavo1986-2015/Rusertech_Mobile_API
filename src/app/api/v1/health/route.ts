@@ -4,6 +4,7 @@ import { query } from '@/lib/db';
 import { guarded, json } from '@/lib/http';
 import { SYSTEM_USER_EMAIL } from '@/lib/trips';
 import { BUCKET } from '@/lib/storage';
+import { missingMailEnv } from '@/lib/mailer';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -114,11 +115,13 @@ export const GET = guarded(async (req: Request) => {
   // --- env vars -----------------------------------------------------------
   const envs = [
     'DATABASE_URL', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY',
-    'ATTACHMENTS_BUCKET', 'RESEND_API_KEY', 'ALERTS_FROM_EMAIL', 'RUSERTECH_OPS_EMAIL',
+    'ATTACHMENTS_BUCKET', 'RUSERTECH_OPS_EMAIL',
   ];
   for (const name of envs) {
     if (!process.env[name]) problems.push(`falta env var ${name}`);
   }
+  // Email: SMTP propio (SMTP_HOST) o Resend (RESEND_API_KEY), ver mailer.ts.
+  for (const name of missingMailEnv()) problems.push(`falta env var ${name}`);
 
   return json(
     {
