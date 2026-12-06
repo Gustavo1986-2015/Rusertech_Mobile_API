@@ -13,6 +13,8 @@ Router, solo route handlers) en Vercel, contra la base PostgreSQL
 | [`docs/METODOS_APP.md`](docs/METODOS_APP.md) | Cada método: entrada, salida y cómo probarlo con curl |
 | [`docs/BASE_DE_DATOS.md`](docs/BASE_DE_DATOS.md) | Tablas del flujo mobile |
 | [`docs/TECNOLOGIA.md`](docs/TECNOLOGIA.md) | Stack, librerías, variables de entorno, estructura |
+| [`docs/SERVIDOR_PROPIO.md`](docs/SERVIDOR_PROPIO.md) | Cómo pasar API, base, fotos y correo a un servidor propio (sin Vercel ni Supabase) |
+| [`docs/ESQUEMA_PROPUESTO.md`](docs/ESQUEMA_PROPUESTO.md) | **Propuesta** de tablas nuevas: correo por cliente, mensajes, perfiles camión/custodia. Script: [`sql/propuesta_esquema_v2.sql`](sql/propuesta_esquema_v2.sql) (no aplicado) |
 
 La carpeta `docs/` está copiada en el repo de la app. Si cambia un endpoint,
 se actualiza primero acá y después se copia allá.

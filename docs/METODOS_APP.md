@@ -243,7 +243,7 @@ La app no lee el body de la respuesta.
 | `MOB_COMM` | Solicitud de contacto | Botón | — | info | — |
 | `MOB_CHKPT` | Checkpoint | Botón | `tipo`: control policial / peaje / báscula / otro | info | — |
 | `MOB_INCIDENT` | Incidente | Botón | `categoria`: propio / tercero | info | — |
-| `MOB_STOP` | Parada **no** declarada (señal de seguridad) | Automático: detenido más de `stopThresholdMinutes` sin declarar | `stop_duration_seconds` | warning | — |
+| `MOB_STOP` | Parada **no** declarada (señal de seguridad) | Automático: vehículo detenido más de `stopThresholdMinutes` sin declarar. Caminar no corta la parada: la corta el movimiento de vehículo o alejarse más de 300 m | `stop_duration_seconds`; si el teléfono está a más de 50 m del lugar de la parada: `phone_distance_m`, `vehicle_lat`, `vehicle_lon` | warning | — |
 | `MOB_LOWBAT` | Batería baja | Automático: batería ≤ 15 %, como mucho cada 30 min | `battery_level` | info | — |
 | `MOB_WAYPOINT` | Destino intermedio | Botón de estado | `referencia` (texto libre, opcional) | info | `stopped_waypoint` |
 | `MOB_STOP_AUTH` | Parada autorizada | Botón de estado | — | info | `stopped_authorized` |

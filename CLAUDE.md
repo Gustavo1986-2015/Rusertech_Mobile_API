@@ -43,11 +43,16 @@ Rusertech Web**. Endpoints y contrato en `README.md` y `docs/`.
 
 ## Estado (06/12/2026)
 
-- En producción hasta `389e513` (docs). Login y health ok el 05/12.
-- Hecho el 06/12, **sin desplegar**: envío de emails por SMTP propio
-  (`src/lib/mailer.ts`, nodemailer). Con `SMTP_HOST` en Vercel usa SMTP; si
-  no, sigue con Resend como hasta ahora. El health pide `ALERTS_FROM_EMAIL`
-  y, según el transporte, `SMTP_USER`/`SMTP_PASS` o `RESEND_API_KEY`.
+- En producción hasta `8b836e6`: envío de emails por SMTP propio
+  (`src/lib/mailer.ts`, nodemailer). Sin `SMTP_HOST` en Vercel sigue saliendo
+  por Resend. El health pide `ALERTS_FROM_EMAIL` y, según el transporte,
+  `SMTP_USER`/`SMTP_PASS` o `RESEND_API_KEY`. Login y health ok el 06/12.
+- **Rumbo decidido (06/12): dejar Vercel y Supabase**; todo pasa a un
+  servidor físico propio. Guía: `docs/SERVIDOR_PROPIO.md`. `src/lib/db.ts`
+  ya acepta `DATABASE_SSL` y `DB_POOL_MAX` (sin definirlas, igual que antes).
+- **Esquema v2 propuesto, NO aplicado:** correo por cliente, registro de
+  avisos, mensajes operador ↔ conductor, perfil camión/custodia y hombre
+  muerto. `docs/ESQUEMA_PROPUESTO.md` + `sql/propuesta_esquema_v2.sql`.
 
 ## Pendientes
 
@@ -61,41 +66,44 @@ Rusertech Web**. Endpoints y contrato en `README.md` y `docs/`.
    y los links pasan por awstrack.me (seguimiento de clics de Resend; se
    apaga en su panel). Cada evento escuchado genera 2 emails: operaciones +
    el canal del cliente.
-2. **Remitente por cliente (tenant):** requiere una columna o tabla nueva en
-   la base del SaaS (regla 9: se reporta, no se crea desde acá). Los
-   destinatarios por cliente ya existen en `mobile_alert_channels`.
-3. **Base de datos en servidor propio:** ver la sección de abajo.
+2. **Esquema v2** (`docs/ESQUEMA_PROPUESTO.md`): Gustavo lo aprueba y se
+   aplica en la base (regla 9: no se crea desde acá). Después: remitente por
+   cliente (`tenant_mail_settings`), `mobile_alert_log` con la demora del
+   aviso, login con `profile` y `dead_man_*`, endpoints de mensajes.
+3. **Servidor propio** (`docs/SERVIDOR_PROPIO.md`): falta el servidor (IP y
+   dominio del colega), `src/lib/storage.ts` para fotos en disco o MinIO y
+   el script de deploy.
 4. **Watchdog de silencio** (vehículo con viaje en curso que deja de
    reportar): el SaaS lo tiene (SIN_REPORTE, `barrerSinReporte`) pero hoy no
    está activo. Decisión de Gustavo: hacerlo también acá, con un interruptor
-   por variable de entorno; un aviso duplicado es preferible a ninguno.
-   Probablemente un cron de Vercel. Va después de las pruebas de salida.
+   por variable de entorno; un aviso duplicado es preferible a ninguno. En el
+   servidor propio, un `cron` del sistema que llama a un endpoint interno
+   (`MOB_SILENCE`). Va después de las pruebas de salida.
 5. Todo código `MOB_` nuevo de la app se agrega a `EVENT_LABEL_BY_CODE` en
    `src/lib/config.ts` (un código sin etiqueta sale crudo en el asunto).
 6. `npm audit`: vulnerabilidades de next/postcss en el backlog. No aplicar
    `npm audit fix --force` (sube de versión mayor de Next).
 7. Mejora de `verify.sh`: que el paso 9 corte con exit 1 si no recibe 200.
 
-## Base de datos en servidor propio: dónde se reconfigura
+## Servidor propio: dónde se reconfigura
 
-- **Conexión:** solo la variable `DATABASE_URL` en Vercel (Settings →
-  Environment Variables) y en `.env.local`. El código no se toca.
-- Requisitos del servidor:
-  - PostgreSQL con **PostGIS** y el **mismo esquema** que el SaaS (es la base
-    compartida: la web también tiene que apuntar ahí).
-  - Un pooler en modo transacción (PgBouncer) delante. Vercel abre muchas
-    conexiones cortas; sin pooler se agotan las conexiones.
-  - Accesible desde Vercel (región `gru1`) por internet, con TLS.
-  - Hoy `src/lib/db.ts` usa `ssl: { rejectUnauthorized: false }`; con un
-    certificado propio conviene validarlo.
-- **Fotos:** hoy van a Supabase Storage (`SUPABASE_URL`,
-  `SUPABASE_SERVICE_ROLE_KEY`, bucket `cargo-photos`). Si Supabase se deja del
-  todo, hay que reemplazar `src/lib/storage.ts` por otro almacenamiento
-  (S3 compatible, por ejemplo MinIO en el mismo servidor). Es un cambio de
-  código acotado a ese archivo.
+Guía completa: `docs/SERVIDOR_PROPIO.md`. En corto:
+
+- **Base:** la variable `DATABASE_URL` (en Vercel mientras exista y en
+  `/etc/rusertech/api.env` en el servidor). Con la base en la misma máquina,
+  `DATABASE_SSL=disable` y `DB_POOL_MAX=10`. PostgreSQL con **PostGIS** y el
+  **mismo esquema** que el SaaS (la web también apunta ahí).
+- **Fotos:** hoy Supabase Storage. Sin Supabase, se reemplaza
+  `src/lib/storage.ts` (disco o MinIO); cambio acotado a ese archivo.
+- **Correo:** variables `SMTP_*` y `ALERTS_FROM_EMAIL`; el dominio con SPF,
+  DKIM, DMARC y PTR.
+- **nginx:** `X-Forwarded-For $remote_addr` (no `$proxy_add_x_forwarded_for`),
+  o el límite por IP del login se esquiva.
+- **App:** `BACKEND_BASE_URL` en `app/build.gradle.kts` y APK nuevo. Durante
+  la mudanza, la API de Vercel apunta a la base nueva hasta que no quede
+  ningún teléfono viejo.
 - Después del cambio: `GET /api/v1/health` con una key válida tiene que dar
   `{"ok":true,"problems":[]}`.
-- La app no se toca: habla con la API, no con la base.
 
 ## Comandos
 

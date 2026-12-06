@@ -152,6 +152,7 @@ util/        Batería, red, compresión de imágenes, validadores, ajustes por f
 | Variable | Para qué |
 |---|---|
 | `DATABASE_URL` | Base de datos (pooler, puerto 6543) |
+| `DATABASE_SSL`, `DB_POOL_MAX` | Opcionales, para un servidor propio: TLS hacia la base (`disable` / `verify` / `no-verify`) y conexiones del pool (por defecto 3). Ver `docs/SERVIDOR_PROPIO.md` |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Storage |
 | `ATTACHMENTS_BUCKET` | Bucket de fotos (por defecto `cargo-photos`) |
 | `ALERTS_FROM_EMAIL` | Remitente de los emails |

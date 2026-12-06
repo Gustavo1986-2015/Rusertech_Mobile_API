@@ -1,4 +1,4 @@
-import { Pool, type PoolClient, type QueryResultRow } from 'pg';
+import { Pool, type PoolClient, type PoolConfig, type QueryResultRow } from 'pg';
 
 /**
  * Pool de conexiones a Postgres.
@@ -8,7 +8,8 @@ import { Pool, type PoolClient, type QueryResultRow } from 'pg';
  *     a la conexión directa 5432. Serverless = muchas conexiones cortas.
  *  2. El pool vive a NIVEL DE MÓDULO: Vercel reutiliza instancias de función,
  *     así que un pool por request agotaría la base en el primer pico.
- *  3. `max` bajo: cada instancia de lambda mantiene como mucho 3 conexiones.
+ *  3. `max` bajo: cada instancia de lambda mantiene como mucho 3 conexiones
+ *     (configurable con DB_POOL_MAX para un servidor propio).
  *  4. Sin prepared statements CON NOMBRE: el transaction mode de Supavisor
  *     no los soporta. `pg` en modo default no los usa mientras no se pase
  *     `name` en la query — y acá no se pasa nunca. Por eso tampoco hay ORM.
@@ -28,18 +29,47 @@ function createPool(): Pool {
     throw new Error('DATABASE_URL no está definida');
   }
 
-  const isLocal =
-    connectionString.includes('localhost') || connectionString.includes('127.0.0.1');
-
   return new Pool({
     connectionString,
-    max: 3,
+    max: poolMax(),
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 8_000,
-    // Supabase presenta un certificado que no está en el trust store por
-    // defecto de Node; sin esto el pooler rechaza. En local no hay TLS.
-    ssl: isLocal ? undefined : { rejectUnauthorized: false },
+    ssl: sslOption(connectionString),
   });
+}
+
+/**
+ * Conexiones máximas del pool. Por defecto 3 (Vercel: cada instancia de
+ * función abre su propio pool). En un servidor propio corre UN solo proceso
+ * y se puede subir con DB_POOL_MAX (1 a 50).
+ */
+function poolMax(): number {
+  const n = Number(process.env.DB_POOL_MAX);
+  return Number.isInteger(n) && n >= 1 && n <= 50 ? n : 3;
+}
+
+/**
+ * TLS hacia la base, según DATABASE_SSL:
+ *  - `disable`: sin TLS (base en la misma máquina o en red privada).
+ *  - `verify`: TLS validando el certificado (base propia con certificado
+ *    válido; si es de una CA propia, Node la toma de NODE_EXTRA_CA_CERTS).
+ *  - `no-verify`: TLS sin validar el certificado. Es lo que necesita Supabase,
+ *    cuyo certificado no está en el trust store por defecto de Node.
+ * Sin la variable: sin TLS si la URL apunta a localhost, `no-verify` si no
+ * (el comportamiento de siempre). Un `sslmode=` dentro de DATABASE_URL le
+ * gana a esta opción: no ponerlo en la URL.
+ */
+function sslOption(connectionString: string): PoolConfig['ssl'] {
+  const mode = process.env.DATABASE_SSL?.trim().toLowerCase();
+  if (mode === 'disable') return undefined;
+  if (mode === 'verify') return { rejectUnauthorized: true };
+  if (mode === 'no-verify') return { rejectUnauthorized: false };
+  if (mode) {
+    console.warn(`[db] DATABASE_SSL="${mode}" no reconocido; se usa el comportamiento por defecto`);
+  }
+  const isLocal =
+    connectionString.includes('localhost') || connectionString.includes('127.0.0.1');
+  return isLocal ? undefined : { rejectUnauthorized: false };
 }
 
 export function getPool(): Pool {
