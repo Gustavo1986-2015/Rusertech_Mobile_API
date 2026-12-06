@@ -1,5 +1,5 @@
 -- =============================================================================
--- PROPUESTA de esquema v2 para el flujo mobile — NO EJECUTADO.
+-- Esquema v2 del flujo mobile — APLICADO en producción el 06/12/2026.
 --
 -- La base es del SaaS y la comparte con la web (regla 9 del CLAUDE.md): la API
 -- no crea tablas. Este script se revisa, lo aprueba Gustavo y lo aplica quien

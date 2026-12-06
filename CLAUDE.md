@@ -50,9 +50,54 @@ Rusertech Web**. Endpoints y contrato en `README.md` y `docs/`.
 - **Rumbo decidido (06/12): dejar Vercel y Supabase**; todo pasa a un
   servidor físico propio. Guía: `docs/SERVIDOR_PROPIO.md`. `src/lib/db.ts`
   ya acepta `DATABASE_SSL` y `DB_POOL_MAX` (sin definirlas, igual que antes).
-- **Esquema v2 propuesto, NO aplicado:** correo por cliente, registro de
-  avisos, mensajes operador ↔ conductor, perfil camión/custodia y hombre
-  muerto. `docs/ESQUEMA_PROPUESTO.md` + `sql/propuesta_esquema_v2.sql`.
+- **Esquema v2 APLICADO en producción el 06/12** (decisión de Gustavo, en
+  una transacción; login verificado después): `tenant_mail_settings`,
+  `mobile_alert_log`, `mobile_messages`, `mobile_quick_replies`,
+  `mobile_activation_codes.profile`, `tenant_mobile_config.dead_man_*`.
+  Ningún endpoint los usa todavía. `docs/ESQUEMA_PROPUESTO.md`.
+
+## PLAN PARA LA PRÓXIMA SESIÓN (dejado el 06/12, sesión al límite)
+
+Pendiente de Gustavo: push de la API (`9611b62` + docs; Vercel despliega
+solo) y auditor externo para los commits locales de la app.
+
+1. **API, endpoints sobre el esquema v2.** Cada uno se documenta PRIMERO en
+   `docs/openapi.yaml` (Swagger), `METODOS_APP.md` y `referencia_api.html`, y
+   después se copia a la app.
+   - a. Login: devolver `profile` (camión/custodia) y `deadManIntervalMinutes`
+     / `deadManGraceSeconds` en `config`, en una query separada que no tumbe
+     el login.
+   - b. Notifier: registrar cada envío en `mobile_alert_log` con
+     `delay_seconds`. Si la demora es de más de 2 min, el email lo dice
+     ("evento de las 14:03, recibido 14:41: el teléfono estuvo sin red").
+   - c. Mailer: remitente por cliente desde `tenant_mail_settings`. SMTP del
+     cliente con la contraseña cifrada (AES-256-GCM, `MAIL_SECRET_KEY`).
+   - d. Mensajes:
+     - `GET /api/v1/mobile/messages?since=`;
+     - `POST /api/v1/mobile/messages`;
+     - `POST /api/v1/mobile/messages/read`.
+   - e. Códigos nuevos en `EVENT_LABEL_BY_CODE`: `MOB_DURESS`,
+     `MOB_NO_RESPONSE`, `MOB_CHECKIN`, `MOB_SILENCE`.
+2. **App:**
+   - perfil de custodia: SOS silencioso, notificación discreta, fotos de
+     objetivo;
+   - mensajes por polling en la sincronización; se responde solo detenido;
+   - hombre muerto con `AlarmManager`;
+   - PIN de coacción local.
+3. **H3, mejor detección de "camina vs. vehículo lento"** (pedido de Gustavo:
+   "de la mejor forma posible").
+   - Sumar la **Activity Recognition API** de Google Play Services
+     (transiciones `WALKING` / `ON_FOOT` / `IN_VEHICLE` / `STILL`). Es
+     gratuita, de bajo consumo y usa el acelerómetro, no el GPS.
+   - Regla: `IN_VEHICLE` es evidencia de vehículo y cierra la parada aunque el
+     avance sea lento (embotellamiento). `WALKING`/`ON_FOOT` confirma
+     caminata. El GPS (velocidad y ventana de 200 m) queda como respaldo si la
+     actividad no está disponible.
+   - Requiere el permiso `ACTIVITY_RECOGNITION` (Android 10+, se pide en
+     tiempo de ejecución). Toca `service/`: auditor externo y prueba de campo
+     (embotellamiento real y caminata).
+4. Servidor propio (`docs/SERVIDOR_PROPIO.md`): cuando el colega pase IP y
+   dominio. Falta `storage.ts` (fotos en disco/MinIO) y el watchdog.
 
 ## Pendientes
 

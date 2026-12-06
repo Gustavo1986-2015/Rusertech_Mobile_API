@@ -302,3 +302,6 @@ create table if not exists mobile_alert_channels (
   is_active    boolean not null default true,
   created_at   timestamptz not null default now()
 );
+
+-- Esquema v2 (aplicado en producción el 06/12/2026): ver sql/propuesta_esquema_v2.sql.
+\ir propuesta_esquema_v2.sql

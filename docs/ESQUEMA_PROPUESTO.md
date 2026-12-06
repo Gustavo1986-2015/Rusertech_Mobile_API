@@ -1,6 +1,6 @@
 # Esquema propuesto v2: correo por cliente, mensajes, perfiles y custodia
 
-**Estado: propuesta, no aplicada.** El script es
+**Estado: APLICADO en la base de producción el 06/12/2026** (Supabase `rudaqsfgjorryuqayqyd`, en una transacción; login verificado después). Todavía no lo usa ningún endpoint. El script es
 [`sql/propuesta_esquema_v2.sql`](../sql/propuesta_esquema_v2.sql). La base es
 del SaaS y la comparte con la web: la API no crea tablas (regla 9). Gustavo
 aprueba y quien administra la base lo aplica, en la base real y en

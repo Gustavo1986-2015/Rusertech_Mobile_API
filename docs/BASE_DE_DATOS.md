@@ -260,3 +260,8 @@ Motor del SaaS: `motor_*` (cola, estado por vehículo, catálogos),
 `position_forwarders`, `sensor_configs`. Además: `carriers`, `operations`,
 `saved_locations`, `trip_summary`, `outbox_messages`,
 `notification_channels`, permisos de usuarios y huella de carbono.
+
+
+## Esquema v2 (06/12/2026)
+
+Aplicado en producción: `tenant_mail_settings`, `mobile_alert_log`, `mobile_messages`, `mobile_quick_replies`, `mobile_activation_codes.profile` y `tenant_mobile_config.dead_man_*`. Detalle y motivos en `docs/ESQUEMA_PROPUESTO.md` (solo en el repo de la API). Todavía no los usa ningún endpoint.
