@@ -17,6 +17,36 @@ export interface NotifiableEvent {
   longitude: number;
   timestamp: string;
   tripId: string | null;
+  /** La posición es la última conocida, no la del momento del evento (Meta.staleLocation). */
+  staleLocation: boolean;
+  /** Antigüedad en segundos de ese fix; null si no aplica o si el valor no es válido. */
+  staleAgeSeconds: number | null;
+  /** El evento se envió recién con el primer fix: la posición es posterior (Meta.queuedUntilFix). */
+  queuedUntilFix: boolean;
+}
+
+/**
+ * Lee de Meta (todos sus valores son strings) si la posición del evento es la
+ * del momento del evento. Lectura estricta: solo el string "true" activa una
+ * marca y la antigüedad tiene que ser un entero de 1 a 9 dígitos en string.
+ * Un valor mal formado no tumba el aviso: se ignora.
+ */
+export function positionQuality(raw: Record<string, unknown>): {
+  staleLocation: boolean;
+  staleAgeSeconds: number | null;
+  queuedUntilFix: boolean;
+} {
+  const meta = raw.Meta;
+  if (meta == null || typeof meta !== 'object' || Array.isArray(meta)) {
+    return { staleLocation: false, staleAgeSeconds: null, queuedUntilFix: false };
+  }
+  const m = meta as Record<string, unknown>;
+  const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+  const staleLocation = str(m.staleLocation) === 'true';
+  const age = str(m.staleAgeSeconds);
+  const staleAgeSeconds = staleLocation && /^\d{1,9}$/.test(age) ? Number(age) : null;
+  const queuedUntilFix = str(m.queuedUntilFix) === 'true';
+  return { staleLocation, staleAgeSeconds, queuedUntilFix };
 }
 
 export type IngestResult =
@@ -166,6 +196,7 @@ export async function ingestPoints(
         longitude: p.longitude,
         timestamp: p.timestamp.toISOString(),
         tripId: p.tripId,
+        ...positionQuality(p.raw),
       });
 
       // Tracking Libre: trip_events.trip_id es NOT NULL, así que un evento

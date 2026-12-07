@@ -92,26 +92,90 @@ export async function dispatchAlerts(
 const mapsLink = (lat: number, lng: number) =>
   `https://www.google.com/maps?q=${lat},${lng}`;
 
-async function sendEmail(to: string, e: NotifiableEvent): Promise<void> {
-  const fecha = new Date(e.timestamp).toLocaleString('es-AR', {
-    timeZone: 'America/Argentina/Buenos_Aires',
-  });
+const TZ = 'America/Argentina/Buenos_Aires';
 
-  const subject = alertSubject(e.code, e.plate);
+async function sendEmail(to: string, e: NotifiableEvent): Promise<void> {
+  const fecha = new Date(e.timestamp).toLocaleString('es-AR', { timeZone: TZ });
+
+  // El asunto ya avisa si la ubicación no es la del momento del evento.
+  const subject = alertSubject(e.code, e.plate) + subjectSuffix(e);
+  const warning = positionWarningText(e);
   // Los valores vienen del payload de la app: se escapan antes de ir al HTML.
+  // La advertencia de posición va arriba de todo y otra vez junto a la
+  // ubicación: es lo primero que tiene que leer quien despacha la ayuda.
   const html = `
     <h2>${escapeHtml(subject)}</h2>
+    ${warning ? `<p style="color:#b26a00"><b>⚠ ${escapeHtml(warning)}</b></p>` : ''}
     <ul>
       <li><b>Evento:</b> ${escapeHtml(eventLabel(e.code))} (${escapeHtml(e.code)})</li>
       <li><b>Conductor (DNI):</b> ${escapeHtml(e.driverDni ?? 'no informado')}</li>
       <li><b>Patente:</b> ${escapeHtml(e.plate)}</li>
       <li><b>Fecha/hora:</b> ${fecha}</li>
       <li><b>Ubicación:</b> <a href="${mapsLink(e.latitude, e.longitude)}">
-          ${e.latitude}, ${e.longitude}</a></li>
+          ${e.latitude}, ${e.longitude}</a>${
+            warning ? ` <b style="color:#b26a00">(${escapeHtml(subjectSuffix(e).replace(' · ', ''))})</b>` : ''
+          }</li>
       ${e.tripId ? `<li><b>Viaje:</b> ${escapeHtml(e.tripId)}</li>` : ''}
     </ul>`;
 
   await sendMail({ to, subject, html });
+}
+
+/** Sufijo del asunto cuando la ubicación no es la del momento del evento. */
+export function subjectSuffix(e: Pick<NotifiableEvent, 'staleLocation' | 'queuedUntilFix'>): string {
+  if (e.staleLocation) return ' · posición vieja';
+  if (e.queuedUntilFix) return ' · ubicación posterior';
+  return '';
+}
+
+/** Antigüedad mínima (s) para dar hora y antigüedad concretas en el aviso. */
+const STALE_DETAIL_MIN_SECONDS = 120;
+
+/**
+ * Advertencia cuando la ubicación del aviso no es la del momento del evento.
+ * Sin esto, el operador podría mandar ayuda a donde el vehículo estuvo antes.
+ *
+ * La antigüedad la mide el teléfono contra su reloj: se informa como "al
+ * menos", con la hora estimada del fix. Sin antigüedad válida, o por debajo
+ * de 2 minutos (no debería llegar así), el texto es genérico.
+ */
+export function positionWarningText(
+  e: Pick<NotifiableEvent, 'staleLocation' | 'staleAgeSeconds' | 'queuedUntilFix' | 'timestamp'>,
+): string | null {
+  if (e.staleLocation) {
+    const eventMs = Date.parse(e.timestamp);
+    if (
+      e.staleAgeSeconds != null &&
+      e.staleAgeSeconds >= STALE_DETAIL_MIN_SECONDS &&
+      Number.isFinite(eventMs)
+    ) {
+      const fixTime = new Date(eventMs - e.staleAgeSeconds * 1000).toLocaleTimeString('es-AR', {
+        timeZone: TZ,
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      });
+      return (
+        `Posición vieja: es de las ${fixTime} o antes (al menos ${formatAge(e.staleAgeSeconds)} ` +
+        'antes del aviso). El teléfono no tenía GPS al momento del aviso.'
+      );
+    }
+    return 'Posición vieja: el teléfono no tenía GPS al momento del aviso. La ubicación es la última conocida.';
+  }
+  if (e.queuedUntilFix) {
+    return 'El teléfono no tenía ninguna posición al momento del aviso: la ubicación es la del primer GPS posterior.';
+  }
+  return null;
+}
+
+/** 45 s · 12 min · 2 h 5 min. */
+export function formatAge(seconds: number): string {
+  if (seconds < 60) return `${seconds} s`;
+  const min = Math.floor(seconds / 60);
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  const rest = min % 60;
+  return rest > 0 ? `${h} h ${rest} min` : `${h} h`;
 }
 
 // ---------------------------------------------------------------------
@@ -131,6 +195,9 @@ async function sendWebhook(
     longitude: e.longitude,
     timestamp: e.timestamp,
     tripId: e.tripId,
+    staleLocation: e.staleLocation,
+    staleAgeSeconds: e.staleAgeSeconds,
+    queuedUntilFix: e.queuedUntilFix,
   });
 
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
