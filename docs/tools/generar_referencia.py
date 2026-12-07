@@ -472,7 +472,7 @@ def main() -> int:
         "Los métodos marcados <b>1.2.0 · acordado</b> (activación por teléfono y autorización por viaje) "
         "están acordados y todavía no implementados.</p>\n"
         f"  {index}\n"
-        f'  <p class="meta">Generado el {hoy} desde <code>docs/</code> del repo de la API (commit <code>{head}</code>) '
+        f'  <p class="meta">Generado el {hoy} a partir de <code>docs/</code> del repo de la API (base: commit <code>{head}</code>) '
         "con <code>docs/tools/generar_referencia.py</code>. La fuente de verdad es <code>docs/openapi.yaml</code>.</p>\n"
         " </div>\n</header>\n"
     )

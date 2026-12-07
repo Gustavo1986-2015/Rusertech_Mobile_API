@@ -123,8 +123,18 @@ servers:
 tags:
 - name: 1. Identificación
   description: |
-    Alta del conductor en el teléfono. Hasta 1.1.x: `login`. Desde 1.2.0: activación del teléfono
-    (una vez por instalación) y autorización por viaje o seguimiento libre (un código por viaje).
+    Alta del conductor en el teléfono, app 1.1.x: `login` (deprecado desde 1.2.0). Desde 1.2.0 la
+    identificación se divide en dos pasos, cada uno con su sección: **1.1 Activación por teléfono**
+    y **1.2 Autorización por viaje**.
+- name: 1.1 Activación por teléfono (1.2.0)
+  description: |
+    **Acordado, todavía no implementado.** Una vez por instalación: el conductor pide el alta con
+    DNI, patente y CUIT de la empresa; el operador la aprueba y el teléfono recibe su propio
+    `deviceToken` (Bearer). Métodos 12 y 13.
+- name: 1.2 Autorización por viaje (1.2.0)
+  description: |
+    **Acordado, todavía no implementado.** Un código por viaje o por seguimiento libre: el teléfono
+    activado lo canjea, trackea con esa autorización y la cierra al terminar. Métodos 14, 15 y 16.
 - name: 2. Telemetría y eventos
   description: Puntos GPS, heartbeats y eventos MOB_* (todos viajan como HubRawPayload).
 - name: 3. Viajes
@@ -296,7 +306,7 @@ paths:
   /api/v1/mobile/activation:
     post:
       tags:
-      - 1. Identificación
+      - 1.1 Activación por teléfono (1.2.0)
       operationId: ActivationApi.activation
       summary: Pedir la activación del teléfono (desde 1.2.0)
       description: |
@@ -415,7 +425,7 @@ paths:
   /api/v1/mobile/activation/{activationRequestID}:
     get:
       tags:
-      - 1. Identificación
+      - 1.1 Activación por teléfono (1.2.0)
       operationId: ActivationApi.activationStatus
       summary: Consultar el estado de la activación (desde 1.2.0)
       description: |
@@ -560,7 +570,7 @@ paths:
   /api/v1/mobile/trip-authorizations:
     post:
       tags:
-      - 1. Identificación
+      - 1.2 Autorización por viaje (1.2.0)
       operationId: TripAuthorizationApi.redeem
       summary: Canjear un código de viaje o de seguimiento libre (desde 1.2.0)
       description: |
@@ -754,7 +764,7 @@ paths:
   /api/v1/mobile/trip-authorizations/{authorizationID}/close:
     post:
       tags:
-      - 1. Identificación
+      - 1.2 Autorización por viaje (1.2.0)
       operationId: TripAuthorizationApi.close
       summary: Cerrar la autorización al terminar el viaje o el seguimiento (desde 1.2.0, idempotente)
       description: |
@@ -852,7 +862,7 @@ paths:
   /api/v1/mobile/trip-authorizations/active:
     get:
       tags:
-      - 1. Identificación
+      - 1.2 Autorización por viaje (1.2.0)
       operationId: TripAuthorizationApi.active
       summary: Consultar la autorización abierta del teléfono (desde 1.2.0)
       description: |
