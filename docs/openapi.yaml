@@ -8,7 +8,7 @@ info:
     (Next.js en Vercel, base Supabase del SaaS `rudaqsfgjorryuqayqyd`).
 
     **Versión 1.2.0 del contrato (07/12/2026): activación por teléfono y autorización por viaje.**
-    Los métodos 11 a 15 y los cambios marcados "Desde 1.2.0" son el contrato **acordado y todavía
+    Los métodos 12 a 16 y los cambios marcados "Desde 1.2.0" son el contrato **acordado y todavía
     no implementado** (fase F1 del plan de activación). Lo demás describe la API en producción.
 
     | App | Versión | Cómo se identifica |
@@ -2044,6 +2044,9 @@ webhooks:
           con el `secret` del canal. Si el canal no tiene `secret`, no se envía el header.
         - Timeout 5 s, un reintento. El receptor debe responder 2xx.
         - Solo sale para eventos **nuevos** (un reenvío duplicado no vuelve a avisar).
+        - `staleLocation`, `staleAgeSeconds` y `queuedUntilFix` dicen si la posición es la del
+          momento del evento. El email muestra lo mismo como advertencia arriba de todo, junto a
+          la ubicación y en el asunto (" · posición vieja" o " · ubicación posterior").
 
         Verificación en el receptor (Node):
         ```js
@@ -2070,6 +2073,9 @@ webhooks:
               longitude: -58.454102
               timestamp: '2026-12-05T18:52:10.412Z'
               tripId: 41362390-31be-45a3-9a52-e133a5c745ee
+              staleLocation: false
+              staleAgeSeconds: null
+              queuedUntilFix: false
       responses:
         '200':
           description: El receptor lo aceptó.
@@ -2499,7 +2505,7 @@ components:
         | `Course` | rumbo del GPS | ídem | siempre 0 |
         | `Ignition` | 1 si `Speed` > 0, si no 0 (inferido, no es el contacto real) | ídem | siempre 1 |
         | `Code` | null | null | `MOB_*` |
-        | `Meta` | null | `{heartbeat, staleLocation, staleAgeSeconds}` | según el evento (ver `EventCode`) |
+        | `Meta` | null | `{heartbeat, staleLocation, staleAgeSeconds?}` (`staleAgeSeconds` falta si la antigüedad no se conoce) | según el evento (ver `EventCode`) |
         | `Date` | hora del fix | hora del heartbeat | hora en que se tocó el botón o se detectó |
       required:
       - Asset
@@ -2628,7 +2634,14 @@ components:
             Claves que puede llevar cualquier evento:
             - `staleLocation: "true"` + `staleAgeSeconds: "<s>"`: no había un fix reciente (de hasta
               2 min, desde la app 1.1.1); va la última posición conocida y `staleAgeSeconds` es la
-              antigüedad de su fix GPS.
+              antigüedad mínima de su fix GPS. Normalmente es de más de 2 min; puede ser menor si
+              el teléfono tenía un fix en memoria que no se consideró reciente. Si la antigüedad no
+              se puede calcular (reloj del teléfono, o fix guardado de antigüedad desconocida),
+              viene `staleLocation` sin `staleAgeSeconds`: la posición es vieja igual. La API lo muestra
+              como advertencia en el email (con la hora estimada del fix: "es de las 13:25 o antes")
+              y lo pasa al webhook. Lectura estricta: solo el string `"true"` activa una marca y
+              `staleAgeSeconds` tiene que ser un entero de 1 a 9 dígitos en string; otro valor se
+              ignora sin rechazar el lote.
             - `queuedUntilFix: "true"`: no había ninguna posición; se envió recién con el primer fix.
           example:
             lugar: estación de servicio
@@ -2919,6 +2932,27 @@ components:
           - string
           - 'null'
           format: uuid
+        staleLocation:
+          type: boolean
+          description: |
+            true si el evento salió sin un fix GPS reciente (de hasta 2 min): `latitude` y
+            `longitude` son la última posición conocida, no la del momento del evento. Viene de
+            `Meta.staleLocation` del payload.
+        staleAgeSeconds:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+          description: |
+            Antigüedad mínima, en segundos, del fix GPS de esa posición al momento del evento.
+            Normalmente de más de 120; puede ser menor. null si la posición es actual
+            (`staleLocation` false), si la app no pudo calcular la antigüedad (`staleLocation` true
+            sin número: la posición es vieja igual) o si mandó un valor inválido.
+        queuedUntilFix:
+          type: boolean
+          description: |
+            true si el teléfono no tenía ninguna posición al momento del evento y lo envió recién con
+            el primer fix: la posición es posterior al evento.
     NominatimResponse:
       type: object
       properties:

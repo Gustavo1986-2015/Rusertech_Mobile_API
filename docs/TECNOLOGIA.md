@@ -2,7 +2,7 @@
 
 Relevado de los archivos de build y del código el 06/12/2026:
 
-- **App Android:** repo `Rusertech_Mobile`, commit `b750cfb`, versión 1.1.0 (versionCode 2).
+- **App Android:** repo `Rusertech_Mobile`, commit `25acbb2`, versión 1.1.1 (versionCode 3).
 - **Backend:** repo `Rusertech_Mobile_API`, commit `70a9d13`.
 
 ## Vista general
@@ -60,7 +60,7 @@ Flujo: la app guarda todo primero en el teléfono (Room) y después lo manda por
 | Red | retrofit2-kotlinx-serialization-converter | 1.0.0 | Conversor de Retrofit para kotlinx-serialization |
 | Concurrencia | kotlinx-coroutines-android y -play-services | 1.8.1 | Corrutinas; `await()` de las tareas de Play Services |
 | Mapa | osmdroid-android | 6.1.18 | Mapa OpenStreetMap |
-| Tests | JUnit 4.13.2, MockK 1.13.12, Turbine 1.1.0, Robolectric 4.11.1, kotlinx-coroutines-test 1.8.1, androidx.test (core 1.5.0, ext-junit 1.2.1), Espresso 3.6.1, room-testing 2.6.1 | — | Hoy hay 3 tests unitarios: LocationDao, IdentityValidator y PlateValidator |
+| Tests | JUnit 4.13.2, MockK 1.13.12, Turbine 1.1.0, Robolectric 4.11.1, kotlinx-coroutines-test 1.8.1, androidx.test (core 1.5.0, ext-junit 1.2.1), Espresso 3.6.1, room-testing 2.6.1 | — | Hoy hay 48 tests unitarios en 8 clases (LocationDao, validadores, hora del fix, antigüedad, SOS repetido, marca de posición vieja) |
 
 **No usa:** Firebase, Google Maps, analytics ni librerías de crash reporting.
 
@@ -187,4 +187,4 @@ npm run build
 
 - 🟡 **`apiKey` sin cifrar:** se guarda en texto plano en DataStore. En un teléfono rooteado se puede leer. Como es la key compartida de todo el tenant, conviene cifrarla con Android Keystore cuando se haga el endurecimiento de seguridad.
 - 🟡 **Certificado de la base sin verificar:** la conexión usa `ssl: { rejectUnauthorized: false }`. El tráfico va cifrado, pero no se valida el certificado de Supabase. Se puede cargar el certificado raíz de Supabase y poner `true`.
-- 🟡 **Pocos tests:** hay 3 tests unitarios y ninguno cubre `TrackingService`, que tiene la lógica de paradas y auto-resume. Hoy esa lógica se valida con pruebas de campo.
+- 🟡 **Pocos tests:** hay 48 tests unitarios, pero solo de funciones puras: ninguno cubre el cableado de `TrackingService`, que tiene la lógica de paradas y auto-resume. Hoy esa lógica se valida con pruebas de campo.

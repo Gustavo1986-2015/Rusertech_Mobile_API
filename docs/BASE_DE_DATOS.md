@@ -265,3 +265,17 @@ Motor del SaaS: `motor_*` (cola, estado por vehículo, catálogos),
 ## Esquema v2 (06/12/2026)
 
 Aplicado en producción: `tenant_mail_settings`, `mobile_alert_log`, `mobile_messages`, `mobile_quick_replies`, `mobile_activation_codes.profile` y `tenant_mobile_config.dead_man_*`. Detalle y motivos en `docs/ESQUEMA_PROPUESTO.md` (solo en el repo de la API). Todavía no los usa ningún endpoint.
+
+## Activación por teléfono y autorización por viaje (contrato 1.2.0, propuesto, sin aplicar)
+
+Lo que necesitan los métodos 12 a 16 de `METODOS_APP.md`. **Todavía no existe en la base:** el SQL va como archivo en `sql/migraciones/` (fase F2), lo revisa el auditor externo y lo aplica él; la API no crea esquema (regla 9). Todo es aditivo: ninguna columna ni tabla actual cambia de significado y la app 1.1.x sigue funcionando con `login`. Diseño completo en `PLAN_ACTIVACION_Y_AUTORIZACION.md` (carpeta de auditoría).
+
+| Cambio | Para qué |
+|---|---|
+| `tenants.cuit` varchar(11), único, CHECK 11 dígitos | El chofer se identifica con el CUIT de la empresa: así se resuelve el tenant en la activación. La API además valida el dígito verificador (módulo 11). |
+| Tabla nueva `mobile_activation_requests` | Una fila por solicitud de activación (`activationRequestID`): instalación, DNI, nombre, CUIT, estado `pending` / `approved` / `rejected` / `expired`, quién la revisó y cuándo, vencimiento (72 h). Una sola pendiente por instalación. |
+| Tabla nueva `mobile_devices` | Un teléfono activado: tenant, conductor, instalación, `token_hash` (sha256 del `deviceToken`; el token nunca se guarda en claro), estado `active` / `revoked`, `last_seen_at`, versión de la app. Un solo teléfono activo por conductor y tenant: aprobar otro da de baja el anterior. |
+| `mobile_activation_codes` + `operation_type` (`trip` / `free`), `trip_id`, `device_id`, `redeemed_at`, `closed_at` | El código de viaje reutiliza la tabla de códigos que ya genera la web. Las filas con `operation_type` nulo son los códigos de `login` de la 1.1.x. Una sola autorización abierta por teléfono. El código es **único por tenant** (`uq_activation_code_por_tenant`), así que el canje lo busca dentro del tenant del teléfono. `profile` (esquema v2) define camión o custodia por viaje. |
+| `mobile_login_attempts` + `installation_id` | El rate limit de la activación y del canje reutiliza la auditoría del login. |
+
+Relación: `tenants ← mobile_devices → drivers`; cada autorización (`mobile_activation_codes`) apunta a teléfono, conductor, vehículo y viaje. El historial completo queda en las tres tablas: solicitudes, altas y bajas de teléfonos, y cada canje con su cierre.

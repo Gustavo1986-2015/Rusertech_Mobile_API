@@ -247,15 +247,15 @@ La app no lee el body de la respuesta.
 | `Latitude` | number | sí | **Obligatorio.** → `telemetry.latitude`. |
 | `Longitude` | number | sí | **Obligatorio.** → `telemetry.longitude`. |
 | `Date` | string (date-time) | sí | **Obligatorio.** ISO-8601 en UTC con milisegundos → `telemetry.timestamp`. Debe estar entre 2020 y 2035. |
-| `Speed` | number | null | no | km/h → `telemetry.speed_kmh`. Ver «Valores por tipo de envío». |
-| `Course` | number | null | no | Grados. La API lo redondea a 0..359 → `telemetry.heading_degrees`. |
-| `Ignition` | integer | null | no | → `telemetry.ignition`. Inferido por la app (ver «Valores por tipo de envío»). También acepta true/false. Valores: 0, 1, null. |
-| `Battery` | integer | null | no | Batería del **teléfono** en % → `telemetry.battery_pct`. |
-| `Code` | string | null | no | Código de evento (`telemetry.provider_code`, `trip_events.event_type`). null en puntos GPS. Cualquier valor sin prefijo `MOB_` → 422. Valores: MOB_SOS, MOB_COMM, MOB_CHKPT, MOB_INCIDENT, MOB_STOP, MOB_LOWBAT, MOB_WAYPOINT, MOB_STOP_AUTH, MOB_STOP_SANIT, MOB_RESUME, null. |
-| `Shipment` | string | null | no | Notas del evento. Hoy la app no lo completa (siempre null). |
-| `TripId` | string | null (uuid) | no | Viaje activo, o null en Seguimiento Libre. Si no es un viaje del tenant, el punto se guarda igual pero el evento no va a `trip_events`. |
-| `DriverState` | string | null | no | Estado operativo del conductor **al momento del envío** (no de la captura: un punto guardado offline sale con el estado vigente cuando se sincroniza). La API no lo usa para `trips.driver_state`: ese lo cambian solo los eventos de la tabla `EventCode`. Valores: en_route, stopped_waypoint, stopped_authorized, stopped_sanitary, null. |
-| `Meta` | object | null | no | Detalle del evento. **Todos los valores son strings.** Claves por evento en `EventCode`. Claves que puede llevar cualquier evento: - `staleLocation: "true"` + `staleAgeSeconds: "<s>"`: no había fix; va la última posición conocida. - `queuedUntilFix: "true"`: no había ninguna posición; se envió recién con el primer fix. |
+| `Speed` | number \| null | no | km/h → `telemetry.speed_kmh`. Ver «Valores por tipo de envío». |
+| `Course` | number \| null | no | Grados. La API lo redondea a 0..359 → `telemetry.heading_degrees`. |
+| `Ignition` | integer \| null | no | → `telemetry.ignition`. Inferido por la app (ver «Valores por tipo de envío»). También acepta true/false. Valores: 0, 1, null. |
+| `Battery` | integer \| null | no | Batería del **teléfono** en % → `telemetry.battery_pct`. |
+| `Code` | string \| null | no | Código de evento (`telemetry.provider_code`, `trip_events.event_type`). null en puntos GPS. Cualquier valor sin prefijo `MOB_` → 422. Valores: MOB_SOS, MOB_COMM, MOB_CHKPT, MOB_INCIDENT, MOB_STOP, MOB_LOWBAT, MOB_WAYPOINT, MOB_STOP_AUTH, MOB_STOP_SANIT, MOB_RESUME, null. |
+| `Shipment` | string \| null | no | Notas del evento. Hoy la app no lo completa (siempre null). |
+| `TripId` | string \| null (uuid) | no | Viaje activo, o null en Seguimiento Libre. Si no es un viaje del tenant, el punto se guarda igual pero el evento no va a `trip_events`. |
+| `DriverState` | string \| null | no | Estado operativo del conductor **al momento del envío** (no de la captura: un punto guardado offline sale con el estado vigente cuando se sincroniza). La API no lo usa para `trips.driver_state`: ese lo cambian solo los eventos de la tabla `EventCode`. Valores: en_route, stopped_waypoint, stopped_authorized, stopped_sanitary, null. |
+| `Meta` | object \| null | no | Detalle del evento. **Todos los valores son strings.** Claves por evento en `EventCode`. Claves que puede llevar cualquier evento: - `staleLocation: "true"` + `staleAgeSeconds: "<s>"`: no había un fix de hasta 2 min; va la última posición conocida y `staleAgeSeconds` es la antigüedad mínima de su fix GPS (normalmente más de 2 min; puede ser menor si el teléfono tenía un fix en memoria que no se consideró reciente). Sin `staleAgeSeconds` si la antigüedad no se puede calcular: la posición es vieja igual. El email al operador lo advierte en el asunto, arriba de todo y junto a la ubicación, con la hora estimada del fix. La API solo acepta el string `"true"` y una antigüedad entera en string; otro valor se ignora. - `queuedUntilFix: "true"`: no había ninguna posición; se envió recién con el primer fix. |
 
 ### Valores por tipo de envío
 
@@ -265,7 +265,7 @@ La app no lee el body de la respuesta.
 | `Course` | rumbo del GPS | ídem | siempre 0 |
 | `Ignition` | 1 si `Speed` > 0, si no 0 (inferido, no es el contacto real) | ídem | siempre 1 |
 | `Code` | null | null | `MOB_*` |
-| `Meta` | null | `{heartbeat, staleLocation, staleAgeSeconds}` | según el evento (ver `EventCode`) |
+| `Meta` | null | `{heartbeat, staleLocation, staleAgeSeconds?}` (`staleAgeSeconds` falta si la antigüedad no se conoce) | según el evento (ver `EventCode`) |
 | `Date` | hora del fix | hora del heartbeat | hora en que se tocó el botón o se detectó |
 
 ### Códigos de evento y su Meta
@@ -284,7 +284,7 @@ La app no lee el body de la respuesta.
 | `MOB_RESUME` | Reanudación | Botón "Reanudar", o automático | manual: —; automático: `auto: "true"`, `criterio`: tiempo / distancia; al crear viaje desde una parada: `origen: "creacion_de_viaje"` | info | `en_route` |
 
 Claves que puede llevar cualquier evento:
-- `staleLocation: "true"` + `staleAgeSeconds: "<s>"`: no había fix; va la última posición conocida.
+- `staleLocation: "true"` + `staleAgeSeconds: "<s>"`: no había un fix de hasta 2 min; va la última posición conocida y `staleAgeSeconds` es la antigüedad mínima de su fix GPS (normalmente más de 2 min; puede ser menor si el teléfono tenía un fix en memoria que no se consideró reciente). Sin `staleAgeSeconds` si la antigüedad no se puede calcular: la posición es vieja igual. El email al operador lo advierte en el asunto, arriba de todo y junto a la ubicación, con la hora estimada del fix. La API solo acepta el string `"true"` y una antigüedad entera en string; otro valor se ignora.
 - `queuedUntilFix: "true"`: no había ninguna posición; se envió recién con el primer fix.
 
 **Ejemplo — Punto GPS en marcha, con viaje:**
@@ -678,15 +678,15 @@ Array de 1 a 50 `HubRawPayload`.
 | `Latitude` | number | sí | **Obligatorio.** → `telemetry.latitude`. |
 | `Longitude` | number | sí | **Obligatorio.** → `telemetry.longitude`. |
 | `Date` | string (date-time) | sí | **Obligatorio.** ISO-8601 en UTC con milisegundos → `telemetry.timestamp`. Debe estar entre 2020 y 2035. |
-| `Speed` | number | null | no | km/h → `telemetry.speed_kmh`. Ver «Valores por tipo de envío». |
-| `Course` | number | null | no | Grados. La API lo redondea a 0..359 → `telemetry.heading_degrees`. |
-| `Ignition` | integer | null | no | → `telemetry.ignition`. Inferido por la app (ver «Valores por tipo de envío»). También acepta true/false. Valores: 0, 1, null. |
-| `Battery` | integer | null | no | Batería del **teléfono** en % → `telemetry.battery_pct`. |
-| `Code` | string | null | no | Código de evento (`telemetry.provider_code`, `trip_events.event_type`). null en puntos GPS. Cualquier valor sin prefijo `MOB_` → 422. Valores: MOB_SOS, MOB_COMM, MOB_CHKPT, MOB_INCIDENT, MOB_STOP, MOB_LOWBAT, MOB_WAYPOINT, MOB_STOP_AUTH, MOB_STOP_SANIT, MOB_RESUME, null. |
-| `Shipment` | string | null | no | Notas del evento. Hoy la app no lo completa (siempre null). |
-| `TripId` | string | null (uuid) | no | Viaje activo, o null en Seguimiento Libre. Si no es un viaje del tenant, el punto se guarda igual pero el evento no va a `trip_events`. |
-| `DriverState` | string | null | no | Estado operativo del conductor **al momento del envío** (no de la captura: un punto guardado offline sale con el estado vigente cuando se sincroniza). La API no lo usa para `trips.driver_state`: ese lo cambian solo los eventos de la tabla `EventCode`. Valores: en_route, stopped_waypoint, stopped_authorized, stopped_sanitary, null. |
-| `Meta` | object | null | no | Detalle del evento. **Todos los valores son strings.** Claves por evento en `EventCode`. Claves que puede llevar cualquier evento: - `staleLocation: "true"` + `staleAgeSeconds: "<s>"`: no había fix; va la última posición conocida. - `queuedUntilFix: "true"`: no había ninguna posición; se envió recién con el primer fix. |
+| `Speed` | number \| null | no | km/h → `telemetry.speed_kmh`. Ver «Valores por tipo de envío». |
+| `Course` | number \| null | no | Grados. La API lo redondea a 0..359 → `telemetry.heading_degrees`. |
+| `Ignition` | integer \| null | no | → `telemetry.ignition`. Inferido por la app (ver «Valores por tipo de envío»). También acepta true/false. Valores: 0, 1, null. |
+| `Battery` | integer \| null | no | Batería del **teléfono** en % → `telemetry.battery_pct`. |
+| `Code` | string \| null | no | Código de evento (`telemetry.provider_code`, `trip_events.event_type`). null en puntos GPS. Cualquier valor sin prefijo `MOB_` → 422. Valores: MOB_SOS, MOB_COMM, MOB_CHKPT, MOB_INCIDENT, MOB_STOP, MOB_LOWBAT, MOB_WAYPOINT, MOB_STOP_AUTH, MOB_STOP_SANIT, MOB_RESUME, null. |
+| `Shipment` | string \| null | no | Notas del evento. Hoy la app no lo completa (siempre null). |
+| `TripId` | string \| null (uuid) | no | Viaje activo, o null en Seguimiento Libre. Si no es un viaje del tenant, el punto se guarda igual pero el evento no va a `trip_events`. |
+| `DriverState` | string \| null | no | Estado operativo del conductor **al momento del envío** (no de la captura: un punto guardado offline sale con el estado vigente cuando se sincroniza). La API no lo usa para `trips.driver_state`: ese lo cambian solo los eventos de la tabla `EventCode`. Valores: en_route, stopped_waypoint, stopped_authorized, stopped_sanitary, null. |
+| `Meta` | object \| null | no | Detalle del evento. **Todos los valores son strings.** Claves por evento en `EventCode`. Claves que puede llevar cualquier evento: - `staleLocation: "true"` + `staleAgeSeconds: "<s>"`: no había un fix de hasta 2 min; va la última posición conocida y `staleAgeSeconds` es la antigüedad mínima de su fix GPS (normalmente más de 2 min; puede ser menor si el teléfono tenía un fix en memoria que no se consideró reciente). Sin `staleAgeSeconds` si la antigüedad no se puede calcular: la posición es vieja igual. El email al operador lo advierte en el asunto, arriba de todo y junto a la ubicación, con la hora estimada del fix. La API solo acepta el string `"true"` y una antigüedad entera en string; otro valor se ignora. - `queuedUntilFix: "true"`: no había ninguna posición; se envió recién con el primer fix. |
 
 **Ejemplo — Tres puntos de la cola offline:**
 
@@ -958,15 +958,15 @@ teléfono solo con el `tripId` real que devuelve el servidor (no hay viajes offl
 |---|---|---|---|
 | `vehicleId` | string | sí | **Patente**, no UUID (la API resuelve el vehículo). También acepta `plate`. |
 | `driverId` | string | sí | **DNI**, no UUID (la API resuelve el conductor). También acepta `driverDocument`. |
-| `originAddress` | string | null | no | → `trips.origin_address`. |
-| `originLat` | number | null | no | Hoy la app manda null (no geocodifica). |
-| `originLng` | number | null | no |  |
-| `destinationAddress` | string | null | no | → `trips.destination_address`. |
-| `destinationLat` | number | null | no |  |
-| `destinationLng` | number | null | no |  |
-| `cargoType` | string | null | no | Se guarda al inicio de `trips.notes` como "Carga: X." |
-| `notes` | string | null | no | Texto libre (la app corta en 500). |
-| `plannedHours` | integer | null | no | Duración estimada en horas (selector de la app; por defecto 12). `planned_end = now() + plannedHours`. Si viene null, la API asume 8 h y lo deja registrado en `trips.metadata_json`. Valores: 2, 4, 6, 10, 12, null. |
+| `originAddress` | string \| null | no | → `trips.origin_address`. |
+| `originLat` | number \| null | no | Hoy la app manda null (no geocodifica). |
+| `originLng` | number \| null | no |  |
+| `destinationAddress` | string \| null | no | → `trips.destination_address`. |
+| `destinationLat` | number \| null | no |  |
+| `destinationLng` | number \| null | no |  |
+| `cargoType` | string \| null | no | Se guarda al inicio de `trips.notes` como "Carga: X." |
+| `notes` | string \| null | no | Texto libre (la app corta en 500). |
+| `plannedHours` | integer \| null | no | Duración estimada en horas (selector de la app; por defecto 12). `planned_end = now() + plannedHours`. Si viene null, la API asume 8 h y lo deja registrado en `trips.metadata_json`. Valores: 2, 4, 6, 10, 12, null. |
 
 **Ejemplo — Lo que manda la app hoy (sin coordenadas: la app no geocodifica):**
 

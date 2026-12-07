@@ -43,6 +43,15 @@ Rusertech Web**. Endpoints y contrato en `README.md` y `docs/`.
 
 ## Estado (06/12/2026)
 
+- **07/12:** commits locales sin push sobre `origin/main` (`2f4bb8c`, el que
+  está desplegado):
+  - `52e7453`: contrato 1.2.0 (F1, solo docs);
+  - `1a984fc`: el email y el webhook avisan la posición vieja (A1);
+  - el commit de docs que le sigue: referencia HTML regenerada con
+    `docs/tools/generar_referencia.py`, `PENDIENTES.md`.
+  Auditoría de F1: 5 ⚠️ de diseño abiertos que bloquean F2/F3 (ver
+  `Rusertech_Auditoria\auditorias\2026-12-07_F1_contrato.md`).
+
 - En producción hasta `8b836e6`: envío de emails por SMTP propio
   (`src/lib/mailer.ts`, nodemailer). Sin `SMTP_HOST` en Vercel sigue saliendo
   por Resend. El health pide `ALERTS_FROM_EMAIL` y, según el transporte,
@@ -149,6 +158,25 @@ Guía completa: `docs/SERVIDOR_PROPIO.md`. En corto:
   ningún teléfono viejo.
 - Después del cambio: `GET /api/v1/health` con una key válida tiene que dar
   `{"ok":true,"problems":[]}`.
+
+## Auditoría continua
+
+Desde el 07/12/2026 rige `Desktop\Rusertech_Auditoria\PROMPT_AGENTE_AUDITORIA_CONTINUA.md`.
+En corto:
+
+- Cada cambio: implementar → `npm run typecheck` y `npm run build` → auditores
+  (`.claude/agents/auditor-*`, en paralelo, según los archivos tocados) →
+  resolver → reauditar (máximo 3 rondas) → commit y push.
+- ❌ se corrige siempre; ⚠️ se corrige o lo acepta Gustavo en
+  `docs/DECISIONES.md`; 🟡 va a `docs/PENDIENTES.md` (misma lista en los dos
+  repos).
+- Reporte por cambio en `Rusertech_Auditoria\auditorias\AAAA-MM-DD_<tema>.md`
+  (con el anexo de cada auditor) y `ESTADO_PARA_AUDITOR_EXTERNO.md` al día. El
+  commit cita el reporte.
+- Sin ❌ abiertos se pushea sin esperar al auditor externo, salvo sus gates:
+  SQL a aplicar, F3/F4/F5 y la rotación de claves de F7, el primer APK a un
+  cliente, cambios de toolchain o dependencias, aceptar un ⚠️ de seguridad o
+  de pérdida de datos, y la mudanza al servidor propio.
 
 ## Comandos
 
