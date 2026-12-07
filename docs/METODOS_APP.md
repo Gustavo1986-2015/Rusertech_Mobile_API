@@ -1,10 +1,25 @@
 # Rusertech Mobile — métodos de la app
 
-Generado de `openapi.yaml` (versión 1.1.0). Si hay diferencias, manda `openapi.yaml`.
+Escrito a partir de `openapi.yaml` (versión 1.2.0). Si hay diferencias, manda `openapi.yaml`.
+
+**1.2.0 (07/12/2026): activación por teléfono y autorización por viaje.** Los métodos 12 a
+16 y los párrafos "Desde 1.2.0" son contrato **acordado y todavía no implementado** (fase F1).
+El resto describe la API en producción, que usa la app 1.1.x.
+
+| App | Identificación | Credencial |
+|---|---|---|
+| 1.1.x (versionCode 2 y 3) | `login` (DNI + patente + código) | `X-Hub-Api-Key` compartida por todos los teléfonos del tenant |
+| 1.2.0 (versionCode 4) | Activación del teléfono (una vez) + código por viaje | `Authorization: Bearer <deviceToken>` propio de cada teléfono |
+
+Con Bearer, el 403 significa solo "teléfono dado de baja" (detiene el tracking, borra la
+credencial y vuelve a la activación; la cola de Room no se borra y sube después de reactivar).
+En la 1.2.0 los métodos 2 a 7 no llevan el parámetro `apiKey`: el Bearer lo agrega
+`AuthInterceptor`. `User_avl` y `MobileCode` no se mandan; la API completa `MobileCode`. El vehículo bloqueado responde **423** en crear viaje y
+en el canje del código. Todas las llamadas pueden mandar `X-App-Version` (opcional).
 
 | # | Método de la app | HTTP | Ruta |
 |---|---|---|---|
-| 1 | `AuthApi.login` | POST | `/api/v1/mobile/login` |
+| 1 | `AuthApi.login` (deprecado, solo 1.1.x) | POST | `/api/v1/mobile/login` |
 | 2 | `TrackingApi.ingest` | POST | `/api/v1/telemetry/ingest` |
 | 3 | `TrackingApi.ingestBatch` | POST | `/api/v1/telemetry/ingest/batch` |
 | 4 | `TripApi.createTrip` | POST | `/api/v1/trips` |
@@ -15,8 +30,17 @@ Generado de `openapi.yaml` (versión 1.1.0). Si hay diferencias, manda `openapi.
 | 9 | `MapApi.reverseNominatim` | GET | `/reverse` (externo) |
 | 10 | `MapApi.getRoute` | GET | `/route/v1/driving/{coordinates}` (externo) |
 | 11 | `health` | GET | `/api/v1/health` |
+| 12 | `ActivationApi.activation` | POST | `/api/v1/mobile/activation` |
+| 13 | `ActivationApi.activationStatus` | GET | `/api/v1/mobile/activation/{activationRequestID}` |
+| 14 | `TripAuthorizationApi.redeem` | POST | `/api/v1/mobile/trip-authorizations` |
+| 15 | `TripAuthorizationApi.close` | POST | `/api/v1/mobile/trip-authorizations/{authorizationID}/close` |
+| 16 | `TripAuthorizationApi.active` | GET | `/api/v1/mobile/trip-authorizations/active` |
 
 ## 1. Registrar al conductor en el teléfono (DNI + patente + código)
+
+> **Deprecado desde 1.2.0.** Solo para la app 1.1.x. Los códigos nuevos (`operation_type` no
+> nulo) no sirven acá: se canjean con el método 14. Cuando no quede ninguna 1.1.x (fase F7),
+> responde 410.
 
 `POST https://rusertechmobileapi.vercel.app/api/v1/mobile/login`
 
@@ -184,7 +208,16 @@ curl -X POST https://rusertechmobileapi.vercel.app/api/v1/mobile/login \
 
 **Método Kotlin:** `TrackingApi.ingest(apiKey, payload: HubRawPayload): Response<Unit>`
 
-**Autenticación:** Header `X-Hub-Api-Key: <apiKey>`
+**Autenticación:** `X-Hub-Api-Key: <apiKey>` (1.1.x) o `Authorization: Bearer <deviceToken>` (desde 1.2.0)
+
+**Desde 1.2.0:**
+- Con Bearer. `Asset` (patente), `DriverState` y `AuthorizationId` salen **de la fila de
+  Room**, guardados al capturar, no del momento del envío (R1).
+- La API agrega `DeviceId` al `raw_payload` y valida `AuthorizationId` contra la ventana de
+  la autorización usando `Date`, con ±5 min de tolerancia. Si no encaja, guarda igual con `AuthWarning`
+  (`sin_autorizacion`, `autorizacion_desconocida`, `fuera_de_ventana`, `patente_distinta`).
+  **Nunca 422 por autorización** (R2).
+- La cola se vacía solo con la credencial del teléfono, haya o no autorización abierta (R3).
 
 **Cuándo:** apenas se guarda en Room un punto (o un evento), la app intenta enviarlo
 de inmediato. Si falla, no hace nada más: el ítem queda en Room y lo manda
@@ -608,7 +641,11 @@ curl -X POST https://rusertechmobileapi.vercel.app/api/v1/telemetry/ingest \
 
 **Método Kotlin:** `TrackingApi.ingestBatch(apiKey, payload: List<HubRawPayload>): Response<Unit>`
 
-**Autenticación:** Header `X-Hub-Api-Key: <apiKey>`
+**Autenticación:** `X-Hub-Api-Key: <apiKey>` (1.1.x) o `Authorization: Bearer <deviceToken>` (desde 1.2.0)
+
+**Desde 1.2.0:** los mismos cambios que el método 2. Ante un 422 con `index`, la app descarta
+solo ese ítem (con log) y reenvía el resto en el mismo ciclo (P1); sin `index`, descarta el
+lote como hoy.
 
 **Cuándo:** SyncWorker (WorkManager), en cada ciclo con red. La app manda **por separado**:
 - los puntos pendientes, de a 50 (`LocationRepository.syncPending`);
@@ -884,7 +921,15 @@ curl -X POST https://rusertechmobileapi.vercel.app/api/v1/telemetry/ingest/batch
 
 **Método Kotlin:** `TripApi.createTrip(apiKey, request: CreateTripRequest): Response<TripResponse>`
 
-**Autenticación:** Header `X-Hub-Api-Key: <apiKey>`
+**Autenticación:** `X-Hub-Api-Key: <apiKey>` (1.1.x) o `Authorization: Bearer <deviceToken>` (desde 1.2.0)
+
+**Desde 1.2.0, con Bearer:** la app lo llama solo si el canje (método 14) devolvió `trip`
+**sin** `tripID`. Exige `authorizationID`; la patente y el DNI salen de la autorización
+(`vehicleId` y `driverId` se ignoran). Errores propios: 422 sin `authorizationID` o si la
+autorización es `free`; 404 autorización inexistente, cerrada o de otro teléfono; 409 la
+autorización ya tiene viaje, o el vehículo ya tiene uno en curso (la API lo vincula a la
+autorización; trae `tripId` para adoptarlo); **423 vehículo bloqueado** (el 403 queda para el
+teléfono dado de baja). Con `X-Hub-Api-Key`, sin cambios.
 
 **Cuándo:** el conductor toca "Iniciar viaje". **Requiere red**: el viaje se guarda en el
 teléfono solo con el `tripId` real que devuelve el servidor (no hay viajes offline).
@@ -1069,7 +1114,9 @@ curl -X POST https://rusertechmobileapi.vercel.app/api/v1/trips \
 
 **Método Kotlin:** `TripApi.getActiveTrip(apiKey, plate: String): Response<TripResponse?>`
 
-**Autenticación:** Header `X-Hub-Api-Key: <apiKey>`
+**Autenticación:** `X-Hub-Api-Key: <apiKey>` (1.1.x) o `Authorization: Bearer <deviceToken>` (desde 1.2.0)
+
+**Desde 1.2.0:** la app no lo usa; el Splash consulta el método 16. Queda para la 1.1.x.
 
 **Cuándo:** al abrir la app (Splash), con red, para reconciliar el viaje guardado en el teléfono.
 
@@ -1162,7 +1209,11 @@ curl "https://rusertechmobileapi.vercel.app/api/v1/trips/active?plate=FFT540" \
 
 **Método Kotlin:** `TripApi.completeTrip(apiKey, tripId: String): Response<TripResponse>`
 
-**Autenticación:** Header `X-Hub-Api-Key: <apiKey>`
+**Autenticación:** `X-Hub-Api-Key: <apiKey>` (1.1.x) o `Authorization: Bearer <deviceToken>` (desde 1.2.0)
+
+**Desde 1.2.0:** la app cierra con el método 15, que también finaliza el viaje. Este método
+queda para la 1.1.x y, con cualquier credencial, además cierra la autorización vinculada al
+viaje si sigue abierta.
 
 **Cuándo:** el conductor toca "Finalizar viaje". Si no hay red o falla, la app guarda el
 `tripId` como `PENDING_TRIP_CLOSE` y el SyncWorker lo reintenta al inicio de cada ciclo.
@@ -1270,7 +1321,10 @@ curl -X POST https://rusertechmobileapi.vercel.app/api/v1/trips/41362390-31be-45
 
 **Método Kotlin:** `AttachmentApi.uploadAttachment(apiKey, plate, type, driverDocument, tripId?, notes?, latitude?, longitude?, file): Response<AttachmentUploadResponse>`
 
-**Autenticación:** Header `X-Hub-Api-Key: <apiKey>`
+**Autenticación:** `X-Hub-Api-Key: <apiKey>` (1.1.x) o `Authorization: Bearer <deviceToken>` (desde 1.2.0)
+
+**Desde 1.2.0:** acepta Bearer; sin otros cambios. La app manda `plate` y `tripId` de la
+fila de Room (guardados al sacar la foto, R1).
 
 **Cuándo:** el conductor saca la foto; la app la comprime a ≤ 500 KB (JPEG), la guarda en
 Room y AttachmentSyncWorker la sube (hasta 10 por ciclo). Las partes nulas no se envían.
@@ -1573,7 +1627,11 @@ curl "https://router.project-osrm.org/route/v1/driving/-58.4541,-34.6107;-58.376
 
 `GET https://rusertechmobileapi.vercel.app/api/v1/health`
 
-**Autenticación:** Header `X-Hub-Api-Key: <apiKey>`
+**Autenticación:** `X-Hub-Api-Key: <apiKey>` (1.1.x) o `Authorization: Bearer <deviceToken>` (desde 1.2.0)
+
+**Desde 1.2.0:** acepta también Bearer y verifica además las tablas, índices y funciones de
+la activación (`mobile_activation_requests`, `mobile_devices`, `tenants.cuit`, columnas
+nuevas de `mobile_activation_codes`).
 
 Comprueba contra la base real que existan las columnas, índices, usuario de sistema,
 avl_user `Rusertech_Mobile` y variables de entorno que la API necesita.
@@ -1643,4 +1701,284 @@ Requiere `X-Hub-Api-Key`: sin key responde 401.
 
 ```bash
 curl https://rusertechmobileapi.vercel.app/api/v1/health -H "X-Hub-Api-Key: rtec_xxx"
+```
+
+## 12. Pedir la activación del teléfono (desde 1.2.0)
+
+`POST https://rusertechmobileapi.vercel.app/api/v1/mobile/activation`
+
+**Método Kotlin:** `ActivationApi.activation(request: ActivationRequest): Response<ActivationRequestResponse>`
+
+**Autenticación:** Sin credencial
+
+**Cuándo:** el conductor completa la pantalla de activación (documento, nombre y apellido,
+CUIT de su empresa) y toca el botón `requestActivationID`. Una sola vez por instalación.
+
+**Contrato de Gustavo:** los nombres `fcmUser`, `documentID`, `name`, `tenantID` y
+`activationRequestID` no se cambian. `tenantID` es el **CUIT** de la empresa; dentro de la API y
+de la base se guarda como `company_cuit`, y `fcmUser` como `installation_id`.
+
+**Qué hace la API:**
+1. Normaliza: `documentID` y `name` sin espacios al borde; `tenantID` sin guiones ni espacios.
+2. Valida el CUIT (11 dígitos, dígito verificador módulo 11) y lo busca en `tenants.cuit`.
+3. Si ese `fcmUser` ya tiene una solicitud `pending`, devuelve la misma (no crea otra).
+4. Si no, crea la solicitud (`mobile_activation_requests`, `pending`, vence a las 72 h).
+
+**Límite:** 3 solicitudes nuevas por `fcmUser` por hora y 20 por IP cada 15 min → 429. Las
+respuestas idempotentes (la misma solicitud pendiente) no cuentan.
+
+**CUIT:** dígito verificador módulo 11 (pesos 5,4,3,2,7,6,5,4,3,2; dígito = 11 − resto; si da
+11 es 0 y si da 10 es inválido). La app y la API usan la misma regla.
+
+| Código | Mensaje al conductor | Efecto |
+|---|---|---|
+| 200 | "Recibido" | Guarda `activationRequestID` (sin mostrarlo) y pasa a la pantalla de espera |
+| 422 | El `message` ("CUIT inválido", "CUIT no registrado", campo faltante) | Queda en el formulario |
+| 429 | "Demasiados intentos, esperá unos minutos" | Ídem |
+| Sin red u otro | "Sin conexión, probá de nuevo" | Ídem |
+
+### Entrada (`application/json`)
+
+| Campo | Tipo | Obligatorio | Descripción |
+|---|---|---|---|
+| `fcmUser` | string | sí | UUID de instalación propio (no es Firebase), generado la primera vez que se abre la app. |
+| `documentID` | string | sí | DNI del conductor. |
+| `name` | string | sí | Nombre y apellido. |
+| `tenantID` | string | sí | CUIT de la empresa (11 dígitos; acepta guiones). |
+
+```json
+{
+  "fcmUser": "9b2f6a3e-4c1d-4e8a-9f7b-2d5c8e1a0b37",
+  "documentID": "12345678",
+  "name": "Juan Pérez",
+  "tenantID": "30000000007"
+}
+```
+
+### Salida
+
+```json
+{ "activationRequestID": "6f1c2b9e-8d3a-4f57-b0e2-91a4c7d85e13" }
+```
+
+### Probar con curl
+
+```bash
+curl -X POST https://rusertechmobileapi.vercel.app/api/v1/mobile/activation \
+  -H "Content-Type: application/json" -H "X-App-Version: 1.2.0" \
+  -d '{"fcmUser":"9b2f6a3e-4c1d-4e8a-9f7b-2d5c8e1a0b37","documentID":"12345678","name":"Juan Pérez","tenantID":"30000000007"}'
+```
+
+## 13. Consultar el estado de la activación (desde 1.2.0)
+
+`GET https://rusertechmobileapi.vercel.app/api/v1/mobile/activation/{activationRequestID}`
+
+**Método Kotlin:** `ActivationApi.activationStatus(installationId: String, activationRequestId: String): Response<ActivationStatus>`
+
+**Autenticación:** Sin credencial; header obligatorio `X-Installation-Id: <fcmUser>`
+
+**Cuándo:** pantalla de espera, cada 10 s **solo mientras está visible**
+(`repeatOnLifecycle(STARTED)`), y en el acto al volver a la app. Una consulta a la vez.
+
+**Seguridad:** sin el `X-Installation-Id` correcto responde 404, igual que si la solicitud no
+existiera.
+
+**Entrega de la credencial:** en `approved`, cada consulta genera un `deviceToken` nuevo e
+invalida el anterior (la base guarda solo el sha256), hasta que el teléfono hace su primera
+llamada con Bearer. Desde ese momento la consulta responde `approved` sin `deviceToken`, para que
+una consulta tardía no invalide la credencial ya guardada.
+
+| Respuesta | Pantalla | Efecto |
+|---|---|---|
+| `pending` | "Aguarde a que se active su cuenta" (paso 2 de 3, "Última verificación hace N s") | Sigue consultando |
+| `approved` con `deviceToken` | "Activada" | Guarda la credencial cifrada (Keystore), DNI, nombre y `config`; borra `activationRequestID`; va al ingreso de código |
+| `approved` sin `deviceToken` | Formulario | Pide una activación nueva |
+| `rejected` | Motivo + "Enviar nueva solicitud" | Borra `activationRequestID` |
+| `expired` | Formulario con "La solicitud venció" | Ídem |
+| 404 | Formulario | Ídem |
+| Sin red o 5xx | "Sin conexión, reintentando…" | Sigue consultando |
+| 429 | Sin cambios | Sigue consultando, respetando `Retry-After` |
+
+Si el teléfono de esa solicitud ya fue dado de baja (por ejemplo, se aprobó otro del mismo
+conductor), responde `approved` con `deviceToken: null`.
+
+### Salida
+
+```json
+{ "status": "pending", "checkAfterSeconds": 10 }
+```
+
+```json
+{
+  "status": "approved",
+  "deviceToken": "rtd_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "driver": { "documentID": "12345678", "name": "Juan Pérez" },
+  "config": {
+    "heartbeatIntervalMinutes": 5, "stopThresholdMinutes": 5, "intervalMovingSeconds": 5,
+    "intervalIdleSeconds": 30, "minDisplacementMeters": 10, "maxAccuracyMeters": 50,
+    "autoResumeMinutes": 3, "deadManIntervalMinutes": null, "deadManGraceSeconds": 120
+  }
+}
+```
+
+```json
+{ "status": "rejected", "reason": "No pertenece a la empresa" }
+```
+
+```json
+{ "status": "expired" }
+```
+
+### Probar con curl
+
+```bash
+curl https://rusertechmobileapi.vercel.app/api/v1/mobile/activation/6f1c2b9e-8d3a-4f57-b0e2-91a4c7d85e13 \
+  -H "X-Installation-Id: 9b2f6a3e-4c1d-4e8a-9f7b-2d5c8e1a0b37"
+```
+
+## 14. Canjear un código de viaje o de seguimiento libre (desde 1.2.0)
+
+`POST https://rusertechmobileapi.vercel.app/api/v1/mobile/trip-authorizations`
+
+**Método Kotlin:** `TripAuthorizationApi.redeem(request: TripAuthorizationRequest): Response<TripAuthorization>`
+
+**Autenticación:** Solo `Authorization: Bearer <deviceToken>` (lo agrega `AuthInterceptor`)
+
+**Cuándo:** el conductor ingresa el código que le dio el operador. **Requiere red.**
+
+**El código:** lo genera el operador (web o `fn_mobile_generar_codigo_viaje`) para conductor +
+patente + tipo (`trip`/`free`) + perfil (`truck`/`custody`) y, opcional, el viaje ya cargado.
+8 caracteres de `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (sin 0/O ni 1/I), de un solo uso.
+
+**Qué hace la API:**
+1. Normaliza el código (mayúsculas, sin espacios ni guiones).
+2. Lo busca **dentro del tenant del teléfono**: el código es único por tenant, no en toda la base.
+3. Verifica vigencia y que sea del conductor del teléfono (si no → 404).
+4. Mismo código ya canjeado por **este** teléfono y todavía abierto → 200 con la misma
+   autorización (reintento de una respuesta perdida). Canjeado por otro o ya cerrado → 409
+   `code_used`.
+5. El teléfono tiene **otra** autorización abierta → 409 `open_authorization`, sin consumir el
+   código. Vehículo bloqueado → 423, sin consumir el código.
+6. Marca el canje (`redeemed_at`, `device_id`).
+7. Si es `free` y `FREE_TRIP_CREATES_TRIP` está activa (D3), le asigna un viaje: el que el
+   vehículo ya tenga `EN_CURSO` (un viaje activo por vehículo) o uno `free` nuevo. Lo devuelve en
+   `tripID`.
+8. Devuelve también la `config` vigente del tenant (opcional).
+
+**Antes de canjear, la app manda el cierre pendiente** (`PENDING_TRIP_CLOSE`) y canjea recién
+con el cierre confirmado. **Nunca adopta una autorización que tiene pendiente de cierre**: la
+cierra y vuelve a canjear. Si no, el viaje nuevo saldría con la patente del anterior (R1).
+
+| Código | Mensaje al conductor | Efecto |
+|---|---|---|
+| 200, `trip` con `tripID` | — | Guarda la autorización y arranca el viaje |
+| 200, `trip` sin `tripID` | — | Sigue a crear viaje (método 4) con `authorizationID` |
+| 200, `free` | — | Arranca el seguimiento |
+| 404 | "Código inválido o vencido" | Queda en el ingreso de código |
+| 409 `code_used` | "Ese código ya se usó" | Ídem |
+| 409 `open_authorization` | — | Adopta la autorización abierta que trae el body, salvo que esté pendiente de cierre: la cierra y vuelve a canjear |
+| 423 | El motivo del bloqueo | Queda en el ingreso de código |
+| 429 | "Demasiados intentos, esperá unos minutos" | Ídem |
+| 401 / 403 | Reglas generales de la credencial | 403: vuelve a la activación |
+
+El 401 queda reservado a la credencial del teléfono: un código inexistente, vencido o de otro
+conductor responde **404**, con el mismo mensaje en los tres casos.
+
+**Límite:** 5 códigos errados por teléfono, o 20 por IP, cada 15 min → 429.
+
+### Entrada (`application/json`)
+
+```json
+{ "tripCode": "K7M2Q9XR" }
+```
+
+### Salida
+
+```json
+{
+  "authorizationID": "0c8e5d2a-7b14-4e39-a6f1-3d92b8c47e05",
+  "operationType": "trip",
+  "profile": "truck",
+  "plate": "FFT540",
+  "tripID": null,
+  "expiresAt": "2026-12-08T03:00:00Z"
+}
+```
+
+### Probar con curl
+
+```bash
+curl -X POST https://rusertechmobileapi.vercel.app/api/v1/mobile/trip-authorizations \
+  -H "Content-Type: application/json" -H "Authorization: Bearer rtd_xxx" \
+  -d '{"tripCode":"K7M2Q9XR"}'
+```
+
+## 15. Cerrar la autorización (desde 1.2.0, idempotente)
+
+`POST https://rusertechmobileapi.vercel.app/api/v1/mobile/trip-authorizations/{authorizationID}/close`
+
+**Método Kotlin:** `TripAuthorizationApi.close(authorizationId: String, request: CloseAuthorizationRequest): Response<CloseAuthorizationResponse>`
+
+**Autenticación:** Solo `Authorization: Bearer <deviceToken>`
+
+**Cuándo:** "Finalizar viaje" o "Terminar seguimiento". Sin red, la app guarda el
+`authorizationID` y la hora de cierre como `PENDING_TRIP_CLOSE` y el SyncWorker lo reintenta.
+
+**Qué hace la API:** marca `closed_at` (el `closedAt` del body si cae entre el canje y ahora; si
+no, ahora) y, si hay viaje en curso, lo pasa a `FINALIZADO` con `actual_end = closed_at`.
+
+**Respuesta y app:** 200, 409 (ya cerrada) y 404 (no existe o es de otro teléfono) → cerrada;
+la app borra la patente y la autorización y vuelve al ingreso de código. Otro código → reintenta.
+La cola pendiente sigue subiendo con la credencial del teléfono (R3).
+
+### Entrada (`application/json`, opcional)
+
+```json
+{ "closedAt": "2026-12-07T21:40:12.512Z" }
+```
+
+### Salida
+
+```json
+{
+  "authorizationID": "0c8e5d2a-7b14-4e39-a6f1-3d92b8c47e05",
+  "closedAt": "2026-12-07T21:40:12.512Z",
+  "tripID": "41362390-31be-45a3-9a52-e133a5c745ee"
+}
+```
+
+### Probar con curl
+
+```bash
+curl -X POST https://rusertechmobileapi.vercel.app/api/v1/mobile/trip-authorizations/0c8e5d2a-7b14-4e39-a6f1-3d92b8c47e05/close \
+  -H "Content-Type: application/json" -H "Authorization: Bearer rtd_xxx" \
+  -d '{"closedAt":"2026-12-07T21:40:12.512Z"}'
+```
+
+## 16. Consultar la autorización abierta del teléfono (desde 1.2.0)
+
+`GET https://rusertechmobileapi.vercel.app/api/v1/mobile/trip-authorizations/active`
+
+**Método Kotlin:** `TripAuthorizationApi.active(): Response<TripAuthorization?>`
+
+**Autenticación:** Solo `Authorization: Bearer <deviceToken>`
+
+**Cuándo:** al abrir la app (Splash), con red. Reemplaza a `getActiveTrip` (método 5).
+
+**Respuesta:** 200 con la autorización abierta (mismo formato que el método 14) o el literal
+`null`.
+
+**Qué hace la app:**
+- primero manda el cierre pendiente, si hay;
+- servidor `null` y teléfono con autorización → la da por cerrada y va al ingreso de código (la
+  cola sigue subiendo);
+- servidor con autorización y teléfono sin ella, o con otra → adopta la del servidor, salvo que
+  sea la que el teléfono tiene pendiente de cierre: la cierra (R1);
+- error o sin red → no toca nada.
+
+### Probar con curl
+
+```bash
+curl https://rusertechmobileapi.vercel.app/api/v1/mobile/trip-authorizations/active \
+  -H "Authorization: Bearer rtd_xxx"
 ```

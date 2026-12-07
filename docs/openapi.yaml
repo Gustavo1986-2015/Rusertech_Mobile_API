@@ -1,11 +1,20 @@
 openapi: 3.1.0
 info:
   title: Rusertech Mobile API
-  version: 1.1.0
+  version: 1.2.0
   summary: Todos los métodos que usa la app Android Rusertech Mobile, con entradas, salidas y ejemplos.
   description: |
-    Contrato entre la app Android **Rusertech Mobile** (1.1.0, versionCode 2) y su backend
-    **Rusertech Mobile API** (Next.js en Vercel, base Supabase del SaaS `rudaqsfgjorryuqayqyd`).
+    Contrato entre la app Android **Rusertech Mobile** y su backend **Rusertech Mobile API**
+    (Next.js en Vercel, base Supabase del SaaS `rudaqsfgjorryuqayqyd`).
+
+    **Versión 1.2.0 del contrato (07/12/2026): activación por teléfono y autorización por viaje.**
+    Los métodos 11 a 15 y los cambios marcados "Desde 1.2.0" son el contrato **acordado y todavía
+    no implementado** (fase F1 del plan de activación). Lo demás describe la API en producción.
+
+    | App | Versión | Cómo se identifica |
+    |---|---|---|
+    | Actual | 1.1.x (versionCode 2 y 3) | `login` (DNI + patente + código) y `X-Hub-Api-Key` compartida |
+    | Nueva | 1.2.0 (versionCode 4) | Activación del teléfono, `Authorization: Bearer` propio y código por viaje |
 
     Relevado del código el 06/12/2026:
     - app: repo `Rusertech_Mobile`, commit `b750cfb` (interfaces Retrofit en `data/remote/api/`);
@@ -24,7 +33,7 @@ info:
 
     | # | Método Kotlin | HTTP | Cuándo lo llama la app |
     |---|---|---|---|
-    | 1 | `AuthApi.login` | `POST /api/v1/mobile/login` | Pantalla de registro (DNI + patente + código) |
+    | 1 | `AuthApi.login` | `POST /api/v1/mobile/login` | Pantalla de registro (DNI + patente + código). **Deprecado:** solo la 1.1.x |
     | 2 | `TrackingApi.ingest` | `POST /api/v1/telemetry/ingest` | Envío inmediato de cada punto y de cada evento |
     | 3 | `TrackingApi.ingestBatch` | `POST /api/v1/telemetry/ingest/batch` | SyncWorker: cola offline (hasta 50 puntos o 30 eventos) |
     | 4 | `TripApi.createTrip` | `POST /api/v1/trips` | Botón "Iniciar viaje" (Modo viaje) |
@@ -34,28 +43,63 @@ info:
     | 8 | `MapApi.searchNominatim` | `GET` Nominatim `/search` | Buscador de direcciones del mapa (servicio externo) |
     | 9 | `MapApi.reverseNominatim` | `GET` Nominatim `/reverse` | Dirección de la posición actual, si falla el Geocoder de Android (externo) |
     | 10 | `MapApi.getRoute` | `GET` OSRM `/route/v1/driving/...` | Ruta sugerida en el mapa (servicio externo) |
+    | 12 | `ActivationApi.activation` | `POST /api/v1/mobile/activation` | Desde 1.2.0. Botón `requestActivationID` de la pantalla de activación |
+    | 13 | `ActivationApi.activationStatus` | `GET /api/v1/mobile/activation/{activationRequestID}` | Desde 1.2.0. Pantalla de espera, cada 10 s mientras está visible |
+    | 14 | `TripAuthorizationApi.redeem` | `POST /api/v1/mobile/trip-authorizations` | Desde 1.2.0. Ingreso del código de viaje o de seguimiento libre |
+    | 15 | `TripAuthorizationApi.close` | `POST /api/v1/mobile/trip-authorizations/{authorizationID}/close` | Desde 1.2.0. Fin de viaje o de seguimiento libre, y reintento del SyncWorker |
+    | 16 | `TripAuthorizationApi.active` | `GET /api/v1/mobile/trip-authorizations/active` | Desde 1.2.0. Al abrir la app (Splash), en lugar de `getActiveTrip` |
 
-    Fuera de la app: `GET /api/v1/health` (verificación de despliegue) y el webhook
-    `alertaEvento` que la API **envía** a los sistemas del cliente.
+    Fuera de la app: `GET /api/v1/health` (verificación de despliegue; es el 11 en
+    `METODOS_APP.md`, que usa la misma numeración) y el webhook `alertaEvento` que la API
+    **envía** a los sistemas del cliente.
+
+    En la 1.2.0 los métodos 2 a 7 pierden el parámetro `apiKey`: el `Authorization: Bearer` lo
+    agrega `AuthInterceptor`. Las firmas de abajo son las de la 1.1.x.
 
     ## Autenticación
 
-    1. `login` es el único método sin credencial. Devuelve `apiKey`.
-    2. Todos los demás métodos de la API mandan el header `X-Hub-Api-Key: <apiKey>`.
-       El tenant se deduce de la key: no hay parámetro de tenant.
+    Conviven dos caminos durante la transición. La API los distingue por el header que llega.
 
-    La app distingue dos rechazos de la credencial, en **cualquier** método salvo login:
+    **App 1.1.x: key compartida (deprecada).**
+    1. `login` no lleva credencial y devuelve `apiKey` (la del avl_user `Rusertech_Mobile` del tenant,
+       la misma para todos los teléfonos).
+    2. Los demás métodos mandan `X-Hub-Api-Key: <apiKey>`. El tenant se deduce de la key.
 
-    | Código | Significado | Qué hace la app |
-    |---|---|---|
-    | 401 | Key ausente o desconocida (typo, base cambiada) | Sigue trackeando y guardando en Room; muestra el aviso "Revisá tus credenciales" |
-    | 403 | Key conocida pero desactivada por el operador | **Detiene el tracking** y bloquea el botón de inicio |
+    **App 1.2.0: credencial propia de cada teléfono.**
+    1. `activation` y `activationStatus` no llevan credencial. `activationStatus` exige
+       `X-Installation-Id` (el `fcmUser` de la solicitud).
+    2. Cuando el operador aprueba, `activationStatus` entrega `deviceToken` una sola vez.
+       La base guarda solo su sha256 (`mobile_devices.token_hash`).
+    3. Todos los demás métodos mandan `Authorization: Bearer <deviceToken>`. De la credencial
+       salen el tenant, el teléfono (`deviceId`) y el conductor (`driverId`).
+    4. `trip-authorizations` (canje, cierre, activa) acepta **solo** Bearer.
+
+    Si llegan los dos headers, manda el Bearer. Cuando no quede ninguna 1.1.x en uso (fase F7),
+    `login` responde 410 y se rota la key compartida.
+
+    Todas las llamadas pueden mandar `X-App-Version` (por ejemplo `1.2.0`): la API lo guarda en
+    `mobile_activation_requests.app_version` y `mobile_devices.app_version`, que es lo que se mira
+    para decidir F7. Es opcional; sin él la API funciona igual.
+
+    La app distingue dos rechazos de la credencial, en **cualquier** método salvo `login`,
+    `activation` y `activationStatus`:
+
+    | Código | Significado | App 1.1.x | App 1.2.0 |
+    |---|---|---|---|
+    | 401 | Credencial ausente o desconocida (typo, base cambiada) | Sigue trackeando y guardando en Room; aviso "Revisá tus credenciales" | Ídem |
+    | 403 | Credencial conocida pero dada de baja por el operador | **Detiene el tracking** y bloquea el botón de inicio | **Detiene el tracking**, borra la credencial y vuelve a la activación. **La cola de Room no se borra**: sube con la credencial nueva después de reactivar (con `AuthWarning: autorizacion_desconocida`, porque sus autorizaciones son de la credencial anterior) |
+
+    **423, solo con Bearer, en `createTrip` y en el canje del código:** el operador bloqueó el
+    vehículo (`vehicles.is_blocked`). No es una baja del teléfono: la app muestra el motivo, no
+    arranca el viaje y no borra la credencial. Con `X-Hub-Api-Key`, `createTrip` sigue
+    respondiendo 403 al vehículo bloqueado, como hoy. La ingesta no mira el bloqueo.
 
     ## Formato de error
 
     Todos los errores responden `{"error": "<codigo>", "message": "<texto>"}`, a veces con
-    campos extra (`index`, `tripId`, `status`, `max`, `received`). Valores de `error`:
-    `invalid_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`,
+    campos extra (`index`, `tripId`, `status`, `max`, `received`; desde 1.2.0, `reason` y
+    `authorization` en el 409 del canje). Valores de `error`:
+    `invalid_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `locked`,
     `unprocessable_entity`, `too_many_requests`, `server_error`.
 
     Excepción: el 500 de login por tenant mal aprovisionado responde solo `{"error": "<texto>"}`.
@@ -63,8 +107,12 @@ info:
     ## Reglas de reintento de la app
 
     - **2xx**: el ítem se marca sincronizado en Room.
-    - **422**: el ítem (o el lote entero) se **descarta** y no se reintenta.
+    - **422**: el ítem (o el lote entero) se **descarta** y no se reintenta. Desde 1.2.0, si el
+      422 del batch trae `index`, la app descarta solo ese ítem (con log) y reenvía el resto en el
+      mismo ciclo; sin `index`, descarta el lote como hoy.
     - **Cualquier otro código o sin red**: queda en Room y WorkManager reintenta.
+    - La ingesta **nunca** responde 422 por un problema de autorización (punto fuera de la
+      ventana de un viaje, autorización cerrada o desconocida): guarda el punto con `AuthWarning`.
   contact:
     name: Rusertech
 servers:
@@ -74,7 +122,9 @@ servers:
   description: Desarrollo local (npm run dev)
 tags:
 - name: 1. Identificación
-  description: Alta del conductor en el teléfono.
+  description: |
+    Alta del conductor en el teléfono. Hasta 1.1.x: `login`. Desde 1.2.0: activación del teléfono
+    (una vez por instalación) y autorización por viaje o seguimiento libre (un código por viaje).
 - name: 2. Telemetría y eventos
   description: Puntos GPS, heartbeats y eventos MOB_* (todos viajan como HubRawPayload).
 - name: 3. Viajes
@@ -88,6 +138,7 @@ tags:
 - name: Operación
   description: Endpoints que la app no usa.
 security:
+- DeviceBearer: []
 - HubApiKey: []
 paths:
   /api/v1/mobile/login:
@@ -95,8 +146,17 @@ paths:
       tags:
       - 1. Identificación
       operationId: AuthApi.login
-      summary: Registrar al conductor en el teléfono (DNI + patente + código)
+      summary: Registrar al conductor en el teléfono (DNI + patente + código). Deprecado
+      deprecated: true
       description: |
+        **Deprecado desde 1.2.0.** Lo usa solo la app 1.1.x durante la transición. La 1.2.0 usa
+        `activation` + `trip-authorizations`. Cuando no quede ninguna 1.1.x en uso (fase F7),
+        responde **410** `{"error":"gone","message":"Actualizá la app"}`.
+
+        Los códigos de viaje nuevos (`operation_type` no nulo) **no** sirven para `login`: se
+        canjean solo con `trip-authorizations`. `login` sigue aceptando los códigos viejos
+        (`operation_type` nulo, como RUTA2648).
+
         **Método de la app:** `AuthApi.login(request: LoginRequest): Response<LoginResponse>`
 
         **Cuándo:** el conductor completa la pantalla de registro. Si el primer intento
@@ -233,6 +293,621 @@ paths:
             application/json:
               example:
                 error: 'Tenant sin avl_user ''Rusertech_Mobile'': contactá al operador'
+  /api/v1/mobile/activation:
+    post:
+      tags:
+      - 1. Identificación
+      operationId: ActivationApi.activation
+      summary: Pedir la activación del teléfono (desde 1.2.0)
+      description: |
+        **Método de la app:** `ActivationApi.activation(request: ActivationRequest): Response<ActivationRequestResponse>`
+
+        **Cuándo:** el conductor completa la pantalla de activación (documento, nombre y apellido,
+        CUIT de su empresa) y toca el botón `requestActivationID`. Una sola vez por instalación.
+
+        **Contrato de Gustavo:** los nombres de los campos (`fcmUser`, `documentID`, `name`,
+        `tenantID`) y la respuesta (`activationRequestID`) no se cambian. Dentro de la API y la base
+        se guardan como `installation_id` y `company_cuit` (`tenantID` es un **CUIT**, no el
+        `tenant_id` UUID de la base).
+
+        **Qué hace la API:**
+        1. Normaliza: `documentID` y `name` sin espacios al borde; `tenantID` sin guiones ni
+           espacios.
+        2. Valida el CUIT (11 dígitos, dígito verificador módulo 11) y lo busca en `tenants.cuit`.
+        3. Si ese `fcmUser` ya tiene una solicitud `pending`, devuelve **la misma**
+           (`activationRequestID` igual, 200). No crea otra ni cambia sus datos.
+        4. Si no, crea la fila en `mobile_activation_requests` (`status = pending`, vence a las
+           72 h) y devuelve su `id`.
+        5. Registra el intento en `mobile_login_attempts` (con `installation_id`) para el límite.
+
+        No avisa nada al conductor ni al operador por email: el operador ve la bandeja de
+        solicitudes (fase F6; mientras tanto, por SQL).
+
+        **Límite:** 3 solicitudes nuevas por `fcmUser` por hora y 20 por IP cada 15 min → 429.
+        Las respuestas idempotentes (la misma solicitud pendiente) no cuentan para el límite
+        por `fcmUser`: un reintento por falta de red no da 429.
+
+        **Qué hace la app con la respuesta:**
+
+        | Código | Mensaje al conductor | Efecto |
+        |---|---|---|
+        | 200 | "Recibido" | Guarda `activationRequestID` en DataStore (sin mostrarlo) y pasa a la pantalla de espera |
+        | 422 | El `message` de la API ("CUIT inválido", "CUIT no registrado", campo faltante) | Queda en el formulario |
+        | 429 | "Demasiados intentos, esperá unos minutos" | Ídem |
+        | Sin red u otro | "Sin conexión, probá de nuevo" | Ídem; no reintenta sola |
+
+        ```bash
+        curl -X POST https://rusertechmobileapi.vercel.app/api/v1/mobile/activation \
+          -H "Content-Type: application/json" -H "X-App-Version: 1.2.0" \
+          -d '{"fcmUser":"9b2f6a3e-4c1d-4e8a-9f7b-2d5c8e1a0b37","documentID":"12345678","name":"Juan Pérez","tenantID":"30000000007"}'
+        ```
+      security: []
+      parameters:
+      - $ref: '#/components/parameters/AppVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActivationRequest'
+            examples:
+              normal:
+                summary: Solicitud normal (CUIT de prueba de demo)
+                value:
+                  fcmUser: 9b2f6a3e-4c1d-4e8a-9f7b-2d5c8e1a0b37
+                  documentID: '12345678'
+                  name: Juan Pérez
+                  tenantID: '30000000007'
+              conGuiones:
+                summary: CUIT con guiones, tal como lo tipea el conductor (la API normaliza)
+                value:
+                  fcmUser: 9b2f6a3e-4c1d-4e8a-9f7b-2d5c8e1a0b37
+                  documentID: ' 12345678 '
+                  name: ' Juan Pérez '
+                  tenantID: 30-00000000-7
+      responses:
+        '200':
+          description: Solicitud creada, o la pendiente que ya tenía ese `fcmUser`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivationRequestResponse'
+              example:
+                activationRequestID: 6f1c2b9e-8d3a-4f57-b0e2-91a4c7d85e13
+        '422':
+          description: CUIT inválido o no registrado, o falta un campo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                cuitInvalido:
+                  summary: Dígito verificador incorrecto
+                  value:
+                    error: unprocessable_entity
+                    message: CUIT inválido
+                cuitNoRegistrado:
+                  summary: Ningún tenant tiene ese CUIT
+                  value:
+                    error: unprocessable_entity
+                    message: CUIT no registrado
+                faltante:
+                  summary: Falta un campo
+                  value:
+                    error: unprocessable_entity
+                    message: name es obligatorio
+        '429':
+          description: Límite de solicitudes. El header `Retry-After` dice cuántos segundos esperar.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+              example: 1800
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: too_many_requests
+                message: Demasiados intentos, esperá unos minutos
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/v1/mobile/activation/{activationRequestID}:
+    get:
+      tags:
+      - 1. Identificación
+      operationId: ActivationApi.activationStatus
+      summary: Consultar el estado de la activación (desde 1.2.0)
+      description: |
+        **Método de la app:**
+        `ActivationApi.activationStatus(installationId: String, activationRequestId: String): Response<ActivationStatus>`
+
+        **Cuándo:** pantalla de espera, cada 10 s **solo mientras está visible**
+        (`repeatOnLifecycle(STARTED)`), y en el acto al volver a la app. Una sola consulta a la vez:
+        la app no lanza otra mientras la anterior no respondió.
+
+        **Seguridad:** sin `X-Installation-Id` igual al `fcmUser` de la solicitud responde 404,
+        igual que si la solicitud no existiera. Sin el `fcmUser` nadie puede leer el resultado de
+        otro teléfono.
+
+        **Qué hace la API:**
+        1. Busca la solicitud por `id` **y** `installation_id`. Actualiza `last_polled_at`.
+        2. `pending` vencida (`expires_at` < ahora) → la pasa a `expired`.
+        3. `approved` → genera un `deviceToken` nuevo (`rtd_` + 40 caracteres aleatorios),
+           guarda su sha256 en `mobile_devices.token_hash` (reemplaza el anterior) y lo devuelve
+           junto con el conductor y la configuración operativa.
+
+        **Entrega de la credencial:** cada consulta en `approved` rota la credencial e invalida la
+        anterior, por si la app se cerró justo después de recibirla. Para que una consulta tardía
+        no invalide la credencial que el teléfono ya guardó, la rotación se corta en el **primer
+        uso**: una vez que el teléfono hizo su primera llamada con Bearer (`last_seen_at` no nulo),
+        la consulta responde `approved` **sin** `deviceToken`. El teléfono que ya la tiene no
+        vuelve a consultar; el que la perdió (falla del Keystore) pide una activación nueva.
+
+        **Qué hace la app con la respuesta:**
+
+        | `status` | Pantalla | Efecto |
+        |---|---|---|
+        | `pending` | "Aguarde a que se active su cuenta", paso 2 de 3 | Sigue consultando cada `checkAfterSeconds` |
+        | `approved` con `deviceToken` | "Activada" | Guarda la credencial cifrada (Keystore), DNI, nombre y `config`; borra `activationRequestID`; va al ingreso de código |
+        | `approved` sin `deviceToken` | Formulario de activación | La credencial ya se entregó a otra consulta: pide una activación nueva |
+        | `rejected` | Motivo + "Enviar nueva solicitud" | Borra `activationRequestID` |
+        | `expired` | Formulario, con "La solicitud venció" | Ídem |
+        | 404 | Formulario | Ídem (solicitud desconocida) |
+        | Sin red o 5xx | "Sin conexión, reintentando…" | Sigue consultando |
+        | 429 | Sin cambios | Sigue consultando, respetando `Retry-After` |
+
+        **Teléfono ya dado de baja:** si la solicitud aprobada corresponde a un teléfono que
+        después se dio de baja (por ejemplo, porque se aprobó otro del mismo conductor), la
+        consulta responde `approved` con `deviceToken: null`: no entrega una credencial que daría
+        403.
+
+        ```bash
+        curl https://rusertechmobileapi.vercel.app/api/v1/mobile/activation/6f1c2b9e-8d3a-4f57-b0e2-91a4c7d85e13 \
+          -H "X-Installation-Id: 9b2f6a3e-4c1d-4e8a-9f7b-2d5c8e1a0b37"
+        ```
+      security: []
+      parameters:
+      - name: activationRequestID
+        in: path
+        required: true
+        description: El que devolvió `activation`.
+        schema:
+          type: string
+          format: uuid
+        example: 6f1c2b9e-8d3a-4f57-b0e2-91a4c7d85e13
+      - name: X-Installation-Id
+        in: header
+        required: true
+        description: El `fcmUser` con el que se pidió la activación.
+        schema:
+          type: string
+        example: 9b2f6a3e-4c1d-4e8a-9f7b-2d5c8e1a0b37
+      - $ref: '#/components/parameters/AppVersion'
+      responses:
+        '200':
+          description: Estado del trámite.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivationStatus'
+              examples:
+                pendiente:
+                  summary: En revisión
+                  value:
+                    status: pending
+                    checkAfterSeconds: 10
+                aprobada:
+                  summary: Aprobada (la credencial va una sola vez por consulta)
+                  value:
+                    status: approved
+                    deviceToken: rtd_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+                    driver:
+                      documentID: '12345678'
+                      name: Juan Pérez
+                    config:
+                      heartbeatIntervalMinutes: 5
+                      stopThresholdMinutes: 5
+                      intervalMovingSeconds: 5
+                      intervalIdleSeconds: 30
+                      minDisplacementMeters: 10
+                      maxAccuracyMeters: 50
+                      autoResumeMinutes: 3
+                      deadManIntervalMinutes: null
+                      deadManGraceSeconds: 120
+                yaEntregada:
+                  summary: Aprobada, credencial ya usada por el teléfono
+                  value:
+                    status: approved
+                    deviceToken: null
+                    driver:
+                      documentID: '12345678'
+                      name: Juan Pérez
+                rechazada:
+                  summary: Rechazada por el operador
+                  value:
+                    status: rejected
+                    reason: No pertenece a la empresa
+                vencida:
+                  summary: Pasaron 72 h sin respuesta
+                  value:
+                    status: expired
+        '404':
+          description: La solicitud no existe o el `X-Installation-Id` no coincide (indistinguibles a propósito).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: not_found
+                message: Solicitud no encontrada
+        '429':
+          description: Más de 30 consultas por minuto de la misma instalación.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+              example: 30
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: too_many_requests
+                message: Demasiadas consultas
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/v1/mobile/trip-authorizations:
+    post:
+      tags:
+      - 1. Identificación
+      operationId: TripAuthorizationApi.redeem
+      summary: Canjear un código de viaje o de seguimiento libre (desde 1.2.0)
+      description: |
+        **Método de la app:** `TripAuthorizationApi.redeem(request: TripAuthorizationRequest): Response<TripAuthorization>`
+        (el Bearer lo agrega `AuthInterceptor`).
+
+        **Cuándo:** el conductor ingresa el código que le dio el operador. **Requiere red**, igual
+        que hoy crear un viaje. Solo Bearer.
+
+        **El código** lo genera el operador (web o `fn_mobile_generar_codigo_viaje`) para un
+        conductor + patente + tipo (`trip` o `free`) + perfil (`truck` o `custody`) y, si ya
+        cargó el viaje, su `tripID`. Son 8 caracteres de un alfabeto de 32 sin ambiguos
+        (sin 0/O ni 1/I) y de **un solo uso**.
+
+        **Qué hace la API:**
+        1. Normaliza el código: mayúsculas, sin espacios ni guiones.
+        2. Lo busca **dentro del tenant del teléfono**
+           (`mobile_activation_codes.tenant_id` = tenant del Bearer, `operation_type` no nulo).
+           El código es único por tenant (`uq_activation_code_por_tenant`), no en toda la base:
+           buscarlo solo por código mezclaría tenants.
+        3. Verifica vigencia (`revoked_at is null`, `expires_at > now()`) y que sea del conductor
+           del teléfono (`driver_id`). Si no → 404.
+        4. **Reintento del mismo canje:** si ese código ya lo canjeó **este** teléfono y la
+           autorización sigue abierta, responde 200 con la misma autorización (la respuesta
+           anterior pudo perderse en la red). Si lo canjeó otro teléfono, o ya se cerró →
+           409 `code_used`.
+        5. Si el teléfono tiene **otra** autorización abierta → 409 `open_authorization`, **sin
+           consumir el código** (este chequeo va antes del paso 7).
+        6. Verifica que el vehículo no esté bloqueado (si lo está → 423, sin consumir el código).
+        7. Marca `redeemed_at = now()` y `device_id` del teléfono.
+        8. Si `operation_type = free` y la constante `FREE_TRIP_CREATES_TRIP` está activa (D3),
+           le asigna un viaje: si el vehículo ya tiene un viaje `EN_CURSO` (regla de un viaje
+           activo por vehículo), se vincula **ese**; si no, crea `trips` con `trip_type = 'free'`,
+           `status = EN_CURSO`, `name = "Seguimiento libre FFT540 07/12 15:45"` y 8 h asumidas en
+           `metadata_json`. Guarda el id en `mobile_activation_codes.trip_id` y lo devuelve en
+           `tripID`.
+        9. Registra el intento en `mobile_login_attempts` (con `installation_id`).
+        10. Devuelve la autorización y, si se puede leer, la configuración operativa vigente del
+            tenant (`config`, opcional como en `login`): un cambio de configuración aplica desde
+            el viaje siguiente sin volver a activar el teléfono.
+
+        **Antes de canjear, la app manda el cierre pendiente.** Si hay un `PENDING_TRIP_CLOSE`
+        (viaje anterior terminado sin red), la app llama primero a `close` con ese
+        `authorizationID` y canjea recién cuando el cierre se confirmó (200, 404 o 409). Sin red
+        no se puede canjear de todos modos. **La app nunca adopta una autorización que tiene
+        pendiente de cierre**: si un 409 `open_authorization` (o `active`) trae ese id, la cierra
+        y vuelve a canjear. Si no, el viaje nuevo se trackearía con la patente del anterior (R1).
+
+        **Qué hace la app con la respuesta:**
+
+        | Código | Mensaje al conductor | Efecto |
+        |---|---|---|
+        | 200, `trip` con `tripID` | — | Guarda la autorización (id, patente, tipo, perfil, `tripID`) y arranca el viaje |
+        | 200, `trip` sin `tripID` | — | Guarda la autorización y sigue a la pantalla de crear viaje, que manda `authorizationID` |
+        | 200, `free` | — | Guarda la autorización y arranca el seguimiento |
+        | 404 | "Código inválido o vencido" | Queda en el ingreso de código |
+        | 409 `code_used` | "Ese código ya se usó" | Ídem |
+        | 409 `open_authorization` | — | **Adopta** la autorización abierta que trae el body, como hoy el 409 de viaje, salvo que esté pendiente de cierre en el teléfono: la cierra y vuelve a canjear |
+        | 423 | El `message` (motivo del bloqueo) | Queda en el ingreso de código |
+        | 429 | "Demasiados intentos, esperá unos minutos" | Ídem |
+        | 401 / 403 | Reglas generales de la credencial | 403: vuelve a la activación |
+        | 422 u otro | "Revisá el código" | Queda en el ingreso de código |
+
+        **El 401 queda reservado a la credencial del teléfono** (regla 401 ≠ 403): un código
+        inexistente, vencido o de otro conductor responde **404**, los tres con el mismo mensaje
+        para no revelar qué códigos existen.
+
+        **Límite:** 5 códigos errados (404) por teléfono, o 20 por IP, cada 15 min → 429.
+
+        ```bash
+        curl -X POST https://rusertechmobileapi.vercel.app/api/v1/mobile/trip-authorizations \
+          -H "Content-Type: application/json" -H "Authorization: Bearer rtd_xxx" \
+          -d '{"tripCode":"K7M2Q9XR"}'
+        ```
+      security:
+      - DeviceBearer: []
+      parameters:
+      - $ref: '#/components/parameters/AppVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TripAuthorizationRequest'
+            example:
+              tripCode: K7M2Q9XR
+      responses:
+        '200':
+          description: Código canjeado. La autorización queda abierta hasta el cierre.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripAuthorization'
+              examples:
+                viajeCargado:
+                  summary: Viaje que el operador ya cargó en la web
+                  value:
+                    authorizationID: 0c8e5d2a-7b14-4e39-a6f1-3d92b8c47e05
+                    operationType: trip
+                    profile: truck
+                    plate: FFT540
+                    tripID: 41362390-31be-45a3-9a52-e133a5c745ee
+                    expiresAt: '2026-12-08T03:00:00Z'
+                viajeSinCargar:
+                  summary: Viaje sin cargar (la app sigue a crear viaje con authorizationID)
+                  value:
+                    authorizationID: 0c8e5d2a-7b14-4e39-a6f1-3d92b8c47e05
+                    operationType: trip
+                    profile: truck
+                    plate: FFT540
+                    tripID: null
+                    expiresAt: '2026-12-08T03:00:00Z'
+                libreCustodia:
+                  summary: Seguimiento libre de custodia (crea el viaje free)
+                  value:
+                    authorizationID: 5a7d1e93-2c6b-4f08-8e45-b1d0c3f6a729
+                    operationType: free
+                    profile: custody
+                    plate: TST001
+                    tripID: 9e4b7c21-0d5a-4b83-a6f9-1c2e8d7b5f40
+                    expiresAt: '2026-12-08T03:00:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Código inexistente, vencido, revocado o de otro conductor (indistinguibles a propósito).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: not_found
+                message: Código inválido o vencido
+        '409':
+          description: |
+            El código ya se canjeó en otro teléfono o ya se cerró (`reason: code_used`), o el
+            teléfono ya tiene otra autorización abierta (`reason: open_authorization`, con sus
+            datos para adoptarla; el código no se consume).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripAuthorizationConflict'
+              examples:
+                usado:
+                  summary: Código ya canjeado
+                  value:
+                    error: conflict
+                    reason: code_used
+                    message: Ese código ya se usó
+                abierta:
+                  summary: El teléfono ya tiene una autorización abierta
+                  value:
+                    error: conflict
+                    reason: open_authorization
+                    message: Ya hay un viaje o seguimiento en curso
+                    authorization:
+                      authorizationID: 0c8e5d2a-7b14-4e39-a6f1-3d92b8c47e05
+                      operationType: trip
+                      profile: truck
+                      plate: FFT540
+                      tripID: 41362390-31be-45a3-9a52-e133a5c745ee
+                      expiresAt: '2026-12-08T03:00:00Z'
+        '422':
+          description: Falta `tripCode` o no tiene 8 caracteres del alfabeto.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: unprocessable_entity
+                message: tripCode debe tener 8 caracteres
+        '423':
+          $ref: '#/components/responses/Locked'
+        '429':
+          description: Demasiados códigos errados. El header `Retry-After` dice cuántos segundos esperar.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+              example: 540
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: too_many_requests
+                message: Demasiados intentos, esperá unos minutos
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/v1/mobile/trip-authorizations/{authorizationID}/close:
+    post:
+      tags:
+      - 1. Identificación
+      operationId: TripAuthorizationApi.close
+      summary: Cerrar la autorización al terminar el viaje o el seguimiento (desde 1.2.0, idempotente)
+      description: |
+        **Método de la app:**
+        `TripAuthorizationApi.close(authorizationId: String, request: CloseAuthorizationRequest): Response<CloseAuthorizationResponse>`
+
+        **Cuándo:** "Finalizar viaje" o "Terminar seguimiento". Sin red, la app guarda el
+        `authorizationID` (y la hora de cierre) como `PENDING_TRIP_CLOSE` y el SyncWorker lo
+        reintenta al inicio de cada ciclo. Solo Bearer.
+
+        **Qué hace la API:**
+        1. Busca la autorización por id **y** `device_id` del teléfono.
+        2. Marca `closed_at`: el `closedAt` del body si cae entre `redeemed_at` y ahora; si no,
+           ahora. Así un cierre que se reintentó horas después queda con la hora real.
+        3. Si tiene viaje (`trip_id`) en curso, lo pasa a `FINALIZADO` con
+           `actual_end = closed_at` y `driver_state = null`, igual que `completeTrip`.
+
+        **Respuesta y app:** 200, 409 (ya cerrada) y 404 (no existe o es de otro teléfono) → la app
+        la da por cerrada y limpia el pendiente; después borra la patente y la autorización y vuelve
+        al ingreso de código. Otro código → lo reintenta.
+
+        **La cola no depende de esto:** el SyncWorker sigue mandando los puntos y eventos pendientes
+        con la credencial del teléfono aunque la autorización ya esté cerrada (R3). La ingesta no
+        los rechaza (R2).
+
+        ```bash
+        curl -X POST https://rusertechmobileapi.vercel.app/api/v1/mobile/trip-authorizations/0c8e5d2a-7b14-4e39-a6f1-3d92b8c47e05/close \
+          -H "Content-Type: application/json" -H "Authorization: Bearer rtd_xxx" \
+          -d '{"closedAt":"2026-12-07T21:40:12.512Z"}'
+        ```
+      security:
+      - DeviceBearer: []
+      parameters:
+      - name: authorizationID
+        in: path
+        required: true
+        description: El que devolvió `redeem`.
+        schema:
+          type: string
+          format: uuid
+        example: 0c8e5d2a-7b14-4e39-a6f1-3d92b8c47e05
+      - $ref: '#/components/parameters/AppVersion'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloseAuthorizationRequest'
+            example:
+              closedAt: '2026-12-07T21:40:12.512Z'
+      responses:
+        '200':
+          description: Cerrada ahora.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloseAuthorizationResponse'
+              example:
+                authorizationID: 0c8e5d2a-7b14-4e39-a6f1-3d92b8c47e05
+                closedAt: '2026-12-07T21:40:12.512Z'
+                tripID: 41362390-31be-45a3-9a52-e133a5c745ee
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No existe o es de otro teléfono. La app la da por cerrada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: not_found
+                message: Autorización no encontrada
+        '409':
+          description: Ya estaba cerrada. La app lo trata como éxito.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: conflict
+                message: La autorización ya estaba cerrada
+        '422':
+          description: '`authorizationID` no es un UUID, o `closedAt` no es una fecha ISO-8601.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: unprocessable_entity
+                message: authorizationID debe ser un UUID válido
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/v1/mobile/trip-authorizations/active:
+    get:
+      tags:
+      - 1. Identificación
+      operationId: TripAuthorizationApi.active
+      summary: Consultar la autorización abierta del teléfono (desde 1.2.0)
+      description: |
+        **Método de la app:** `TripAuthorizationApi.active(): Response<TripAuthorization?>`
+
+        **Cuándo:** al abrir la app (Splash), con red, para reconciliar lo que guarda el teléfono
+        con lo que dice el servidor. Reemplaza a `getActiveTrip` en la 1.2.0. Solo Bearer.
+
+        **Respuesta:** 200 con la autorización abierta del teléfono (`redeemed_at` no nulo y
+        `closed_at` nulo), o el literal `null`.
+
+        **Qué hace la app:**
+        - primero manda el cierre pendiente (`PENDING_TRIP_CLOSE`), si hay, y consulta después;
+        - servidor `null` y teléfono con autorización → la da por cerrada (borra patente y
+          autorización; la cola sigue subiendo) y va al ingreso de código;
+        - servidor con autorización y teléfono sin ella, o con otra → adopta la del servidor,
+          **salvo** que sea la que el teléfono tiene pendiente de cierre: la cierra (R1);
+        - error o sin red → no toca nada.
+
+        ```bash
+        curl https://rusertechmobileapi.vercel.app/api/v1/mobile/trip-authorizations/active \
+          -H "Authorization: Bearer rtd_xxx"
+        ```
+      security:
+      - DeviceBearer: []
+      parameters:
+      - $ref: '#/components/parameters/AppVersion'
+      responses:
+        '200':
+          description: La autorización abierta, o `null`.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/TripAuthorization'
+                - type: 'null'
+              examples:
+                abierta:
+                  summary: Hay una autorización abierta
+                  value:
+                    authorizationID: 0c8e5d2a-7b14-4e39-a6f1-3d92b8c47e05
+                    operationType: trip
+                    profile: truck
+                    plate: FFT540
+                    tripID: 41362390-31be-45a3-9a52-e133a5c745ee
+                    expiresAt: '2026-12-08T03:00:00Z'
+                ninguna:
+                  summary: No hay autorización abierta
+                  value: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
   /api/v1/telemetry/ingest:
     post:
       tags:
@@ -241,6 +916,20 @@ paths:
       summary: Enviar UN punto GPS o UN evento
       description: |
         **Método de la app:** `TrackingApi.ingest(apiKey, payload: HubRawPayload): Response<Unit>`
+
+        **Desde 1.2.0 (también en `batch`):**
+        - Acepta `Authorization: Bearer`. La 1.2.0 manda `Asset` (patente), `DriverState` y
+          `AuthorizationId` **de la fila de Room**, guardados al capturar el punto, no los del
+          momento del envío (R1).
+        - La API agrega `DeviceId` al `raw_payload` y valida `AuthorizationId` contra las
+          autorizaciones del teléfono usando `Date` (hora de captura): el punto tiene que caer
+          entre `redeemed_at` y `closed_at` (o ahora, si sigue abierta), con **±5 min de
+          tolerancia** porque se comparan relojes distintos (GPS, servidor y teléfono), y la
+          patente tiene que ser la de la autorización. Si algo no coincide, **guarda el punto igual** con
+          `AuthWarning` (ver `HubRawPayload`). **Nunca 422 por autorización** (R2): una cola que
+          sube horas después del cierre se guarda entera.
+        - La cola se vacía solo con la credencial del teléfono, haya o no una autorización
+          abierta (R3).
 
         **Cuándo:** apenas se guarda en Room un punto (o un evento), la app intenta enviarlo
         de inmediato. Si falla, no hace nada más: el ítem queda en Room y lo manda
@@ -524,6 +1213,10 @@ paths:
       description: |
         **Método de la app:** `TrackingApi.ingestBatch(apiKey, payload: List<HubRawPayload>): Response<Unit>`
 
+        **Desde 1.2.0:** mismos cambios que `ingest` (Bearer, `AuthorizationId` y patente de la
+        fila, `DeviceId` y `AuthWarning` agregados por la API, nunca 422 por autorización). Ante un
+        422 con `index`, la app descarta solo ese ítem y reenvía el resto en el mismo ciclo (P1).
+
         **Cuándo:** SyncWorker (WorkManager), en cada ciclo con red. La app manda **por separado**:
         - los puntos pendientes, de a 50 (`LocationRepository.syncPending`);
         - los eventos pendientes, de a 30 (`EventRepository.syncPending`).
@@ -716,6 +1409,23 @@ paths:
       description: |
         **Método de la app:** `TripApi.createTrip(apiKey, request: CreateTripRequest): Response<TripResponse>`
 
+        **Desde 1.2.0, con Bearer:**
+        - Lo llama la app solo cuando el canje devolvió `operationType = trip` **sin** `tripID`
+          (el operador no cargó el viaje en la web).
+        - Exige `authorizationID` (abierta y de este teléfono). La patente y el DNI salen de la
+          autorización: `vehicleId` y `driverId` del body se ignoran.
+        - Guarda el viaje creado en `mobile_activation_codes.trip_id`.
+        - Errores propios:
+          - 422 sin `authorizationID`, o la autorización es de seguimiento libre (`free`);
+          - 404 autorización inexistente, cerrada o de otro teléfono;
+          - 409 la autorización ya tiene viaje, o el vehículo ya tiene un viaje `EN_CURSO`: en
+            el segundo caso la API **vincula ese viaje a la autorización** (`trip_id`), así el
+            cierre de la autorización lo finaliza. En los dos casos trae `tripId` para adoptarlo;
+          - **423 vehículo bloqueado** (con Bearer el 403 queda solo para el teléfono dado de
+            baja).
+
+        **Con `X-Hub-Api-Key` (1.1.x):** sin cambios, como se describe abajo.
+
         **Cuándo:** el conductor toca "Iniciar viaje". **Requiere red**: el viaje se guarda en el
         teléfono solo con el `tripId` real que devuelve el servidor (no hay viajes offline).
 
@@ -770,6 +1480,15 @@ paths:
                 value:
                   vehicleId: FFT540
                   driverId: '12345678'
+              conAutorizacion:
+                summary: Desde 1.2.0 con Bearer (patente y DNI salen de la autorización)
+                value:
+                  authorizationID: 0c8e5d2a-7b14-4e39-a6f1-3d92b8c47e05
+                  originAddress: Depósito Lugano
+                  destinationAddress: Puerto de Buenos Aires, Dársena D
+                  cargoType: Contenedor 40
+                  notes: Turno 16 h
+                  plannedHours: 4
       responses:
         '200':
           description: Viaje creado.
@@ -783,7 +1502,10 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: El operador bloqueó el vehículo (`vehicles.is_blocked`). El `message` es el motivo cargado por el operador.
+          description: |
+            Con `X-Hub-Api-Key`: el operador bloqueó el vehículo (`vehicles.is_blocked`); el
+            `message` es el motivo cargado por el operador. Con Bearer: el teléfono está dado de baja
+            (el vehículo bloqueado es 423).
           content:
             application/json:
               schema:
@@ -791,8 +1513,20 @@ paths:
               example:
                 error: forbidden
                 message: Vehículo en taller hasta el 10/12
+        '404':
+          description: Desde 1.2.0, con Bearer. La autorización no existe, está cerrada o es de otro teléfono.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: not_found
+                message: Autorización no encontrada
         '409':
-          description: El vehículo ya tiene un viaje en curso. Trae su `tripId` para adoptarlo.
+          description: |
+            El vehículo ya tiene un viaje en curso. Trae su `tripId` para adoptarlo. Desde 1.2.0,
+            con Bearer, también cuando la autorización ya tiene viaje; si el viaje en curso es del
+            vehículo, la API lo vincula a la autorización.
           content:
             application/json:
               schema:
@@ -829,6 +1563,13 @@ paths:
                   value:
                     error: unprocessable_entity
                     message: vehicleId (patente) es obligatorio
+                sinAutorizacion:
+                  summary: Desde 1.2.0, con Bearer y sin authorizationID
+                  value:
+                    error: unprocessable_entity
+                    message: authorizationID es obligatorio
+        '423':
+          $ref: '#/components/responses/Locked'
         '500':
           description: Falta el usuario de sistema `mobile@system.rusertech` en el tenant.
           content:
@@ -846,6 +1587,9 @@ paths:
       summary: Consultar el viaje en curso de una patente
       description: |
         **Método de la app:** `TripApi.getActiveTrip(apiKey, plate: String): Response<TripResponse?>`
+
+        **Desde 1.2.0:** la app no lo usa; el Splash consulta `trip-authorizations/active`. Queda
+        para la 1.1.x y acepta Bearer sin cambios.
 
         **Cuándo:** al abrir la app (Splash), con red, para reconciliar el viaje guardado en el teléfono.
 
@@ -910,6 +1654,12 @@ paths:
       summary: Finalizar un viaje (idempotente)
       description: |
         **Método de la app:** `TripApi.completeTrip(apiKey, tripId: String): Response<TripResponse>`
+
+        **Desde 1.2.0:** la app cierra con `trip-authorizations/{id}/close`, que también finaliza
+        el viaje. `completeTrip` queda para la 1.1.x y, con cualquiera de las dos credenciales,
+        además **cierra la autorización vinculada** al viaje (`mobile_activation_codes.trip_id`) si
+        sigue abierta, para que no quede una autorización colgada si el operador o una versión
+        vieja cierran por acá.
 
         **Cuándo:** el conductor toca "Finalizar viaje". Si no hay red o falla, la app guarda el
         `tripId` como `PENDING_TRIP_CLOSE` y el SyncWorker lo reintenta al inicio de cada ciclo.
@@ -987,6 +1737,9 @@ paths:
       description: |
         **Método de la app:**
         `AttachmentApi.uploadAttachment(apiKey, plate, type, driverDocument, tripId?, notes?, latitude?, longitude?, file): Response<AttachmentUploadResponse>`
+
+        **Desde 1.2.0:** acepta Bearer; sin otros cambios. La 1.2.0 manda `plate` y `tripId` de la
+        fila de Room (guardados al sacar la foto, R1).
 
         **Cuándo:** el conductor saca la foto; la app la comprime a ≤ 500 KB (JPEG), la guarda en
         Room y AttachmentSyncWorker la sube (hasta 10 por ciclo). Las partes nulas no se envían.
@@ -1243,6 +1996,10 @@ paths:
         avl_user `Rusertech_Mobile` y variables de entorno que la API necesita.
         Requiere `X-Hub-Api-Key`: sin key responde 401.
 
+        **Desde 1.2.0:** acepta también Bearer y verifica además las tablas, índices y funciones de
+        la activación (`mobile_activation_requests`, `mobile_devices`, `tenants.cuit`, columnas
+        nuevas de `mobile_activation_codes` y las funciones `fn_mobile_*`).
+
         ```bash
         curl https://rusertechmobileapi.vercel.app/api/v1/health -H "X-Hub-Api-Key: rtec_xxx"
         ```
@@ -1322,10 +2079,28 @@ components:
       type: apiKey
       in: header
       name: X-Hub-Api-Key
-      description: '`apiKey` que devuelve `login` (la del avl_user `Rusertech_Mobile` del tenant).'
+      description: '`apiKey` que devuelve `login` (la del avl_user `Rusertech_Mobile` del tenant). App 1.1.x; deprecada desde 1.2.0.'
+    DeviceBearer:
+      type: http
+      scheme: bearer
+      description: |
+        Desde 1.2.0. `deviceToken` propio del teléfono (`rtd_` + 40 caracteres), entregado por
+        `activationStatus` al aprobarse la activación. La base guarda solo su sha256
+        (`mobile_devices.token_hash`). La app lo guarda cifrado con Android Keystore (AES-GCM).
+  parameters:
+    AppVersion:
+      name: X-App-Version
+      in: header
+      required: false
+      description: Versión de la app (`versionName`). Opcional; la API la guarda para saber cuándo no queda ninguna 1.1.x en uso (F7).
+      schema:
+        type: string
+      example: 1.2.0
   responses:
     Unauthorized:
-      description: Falta la key o no existe. La app sigue trackeando y muestra "Revisá tus credenciales".
+      description: |
+        Falta la credencial o no existe (`X-Hub-Api-Key` desconocida, o Bearer cuyo sha256 no está
+        en `mobile_devices`). La app sigue trackeando y muestra "Revisá tus credenciales".
       content:
         application/json:
           schema:
@@ -1341,15 +2116,43 @@ components:
               value:
                 error: unauthorized
                 message: API Key desconocida
+            bearerDesconocido:
+              summary: Desde 1.2.0, Bearer desconocido
+              value:
+                error: unauthorized
+                message: Credencial del teléfono desconocida
     Forbidden:
-      description: La key existe pero el operador la desactivó. La app detiene el tracking.
+      description: |
+        La credencial existe pero el operador la dio de baja: key desactivada (1.1.x) o teléfono con
+        `mobile_devices.status = revoked` (1.2.0). La app detiene el tracking; la 1.2.0 además borra
+        la credencial y vuelve a la activación.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            key:
+              summary: Key compartida desactivada (1.1.x)
+              value:
+                error: forbidden
+                message: Credencial revocada por el operador
+            telefono:
+              summary: Teléfono dado de baja (1.2.0)
+              value:
+                error: forbidden
+                message: Este teléfono fue dado de baja
+    Locked:
+      description: |
+        Desde 1.2.0, solo con Bearer, en `createTrip` y en el canje del código: el operador bloqueó
+        el vehículo (`vehicles.is_blocked`). El `message` es el motivo (`block_reason`). No es una
+        baja del teléfono: la app muestra el motivo y conserva la credencial.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
           example:
-            error: forbidden
-            message: Credencial revocada por el operador
+            error: locked
+            message: Vehículo en taller hasta el 10/12
     ServerError:
       description: Error no previsto. La app reintenta.
       content:
@@ -1374,16 +2177,18 @@ components:
           - forbidden
           - not_found
           - conflict
+          - locked
+          - gone
           - unprocessable_entity
           - too_many_requests
           - server_error
+          description: '`locked` (423) desde 1.2.0. `gone` (410) solo para `login` en la fase F7.'
         message:
           type: string
           description: Texto en español para logs o para mostrar.
         index:
           type: integer
-          description: Solo en el batch
-          posición (desde 0) del ítem inválido.: null
+          description: Solo en el batch, posición (desde 0) del ítem inválido.
         max:
           type: integer
         received:
@@ -1434,8 +2239,7 @@ components:
           minimum: 1
           maximum: 120
           default: 5
-          description: Máximo tiempo sin mandar un punto (si no hay fix
-          manda un heartbeat).: null
+          description: Máximo tiempo sin mandar un punto (si no hay fix, manda un heartbeat).
         stopThresholdMinutes:
           type: integer
           minimum: 1
@@ -1472,6 +2276,214 @@ components:
           maximum: 60
           default: 3
           description: Minutos en marcha con parada declarada para reanudar solo (MOB_RESUME automático).
+        deadManIntervalMinutes:
+          type:
+          - integer
+          - 'null'
+          minimum: 5
+          maximum: 240
+          default: null
+          description: |
+            Desde 1.2.0 (`tenant_mobile_config.dead_man_interval_minutes`). Cada cuántos minutos el
+            perfil de custodia confirma que está bien (hombre muerto). `null` = apagado.
+        deadManGraceSeconds:
+          type: integer
+          minimum: 30
+          maximum: 900
+          default: 120
+          description: Desde 1.2.0. Segundos de gracia después de cada aviso de hombre muerto antes de dar la alarma.
+    ActivationRequest:
+      type: object
+      description: Desde 1.2.0. Nombres de campos definidos por Gustavo (no cambiar).
+      required:
+      - fcmUser
+      - documentID
+      - name
+      - tenantID
+      properties:
+        fcmUser:
+          type: string
+          minLength: 8
+          maxLength: 64
+          description: |
+            Identificador de la instalación: UUID propio que la app genera la primera vez que se abre
+            y guarda en DataStore (**no** es Firebase). Cambia si se desinstala la app o se borran sus
+            datos. → `installation_id`.
+          example: 9b2f6a3e-4c1d-4e8a-9f7b-2d5c8e1a0b37
+        documentID:
+          type: string
+          maxLength: 20
+          description: DNI del conductor. → `mobile_activation_requests.document`.
+          example: '12345678'
+        name:
+          type: string
+          minLength: 2
+          maxLength: 200
+          description: Nombre y apellido, como lo tipea el conductor. → `full_name`.
+          example: Juan Pérez
+        tenantID:
+          type: string
+          description: |
+            **CUIT** de la empresa cliente de Rusertech para la que trabaja el conductor (transporte o
+            custodia; si es un particular, su CUIT o CUIL). 11 dígitos con dígito verificador
+            módulo 11 (pesos 5,4,3,2,7,6,5,4,3,2 sobre los 10 primeros; dígito = 11 − resto; si da
+            11 es 0 y si da 10 el CUIT es inválido). La app (F4) y la API (F3) usan exactamente
+            esta regla. La API acepta guiones y espacios y los quita. → `company_cuit`; el tenant se
+            resuelve por `tenants.cuit`. **No** es el `tenant_id` (UUID) de la base.
+          example: '30000000007'
+    ActivationRequestResponse:
+      type: object
+      required:
+      - activationRequestID
+      properties:
+        activationRequestID:
+          type: string
+          format: uuid
+          description: Id de la solicitud (`mobile_activation_requests.id`). La app lo guarda sin mostrarlo.
+          example: 6f1c2b9e-8d3a-4f57-b0e2-91a4c7d85e13
+    ActivationStatus:
+      type: object
+      description: Desde 1.2.0. Estado del trámite de activación.
+      required:
+      - status
+      properties:
+        status:
+          type: string
+          enum:
+          - pending
+          - approved
+          - rejected
+          - expired
+        checkAfterSeconds:
+          type: integer
+          description: Solo en `pending`. Cada cuántos segundos volver a consultar (hoy 10).
+          example: 10
+        deviceToken:
+          type:
+          - string
+          - 'null'
+          description: |
+            Solo en `approved`. Credencial del teléfono para `Authorization: Bearer`. Cada consulta la
+            rota hasta el primer uso; después viene `null` (ver la descripción del método).
+          example: rtd_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+        driver:
+          type: object
+          description: Solo en `approved`. Conductor al que el operador vinculó el teléfono (`drivers`).
+          properties:
+            documentID:
+              type: string
+              example: '12345678'
+            name:
+              type: string
+              example: Juan Pérez
+        config:
+          $ref: '#/components/schemas/OperationalConfig'
+        reason:
+          type: string
+          description: Solo en `rejected`. Motivo que cargó el operador.
+          example: No pertenece a la empresa
+    TripAuthorizationRequest:
+      type: object
+      required:
+      - tripCode
+      properties:
+        tripCode:
+          type: string
+          description: |
+            Código de viaje o de seguimiento libre que dio el operador: 8 caracteres de
+            `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (sin 0/O ni 1/I). La API lo pasa a mayúsculas y le
+            quita espacios y guiones.
+          example: K7M2Q9XR
+    TripAuthorization:
+      type: object
+      description: Desde 1.2.0. Autorización abierta (`mobile_activation_codes` canjeado y sin cerrar).
+      required:
+      - authorizationID
+      - operationType
+      - profile
+      - plate
+      - tripID
+      - expiresAt
+      properties:
+        authorizationID:
+          type: string
+          format: uuid
+          description: '`mobile_activation_codes.id`. La app lo guarda en cada fila de Room (R1) y lo manda como `AuthorizationId`.'
+          example: 0c8e5d2a-7b14-4e39-a6f1-3d92b8c47e05
+        operationType:
+          type: string
+          enum:
+          - trip
+          - free
+          description: '`trip` = viaje; `free` = seguimiento libre.'
+        profile:
+          type: string
+          enum:
+          - truck
+          - custody
+          description: Perfil del código (`mobile_activation_codes.profile`). La app arma el modo camión o custodia según este valor.
+        plate:
+          type: string
+          description: Patente del vehículo del código. La app la guarda en cada fila de Room (R1).
+          example: FFT540
+        tripID:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: |
+            `trip`: el viaje que cargó el operador, o `null` (la app sigue a `createTrip` con
+            `authorizationID`). `free`: el viaje `free` creado en el canje, o `null` si
+            `FREE_TRIP_CREATES_TRIP` está apagada.
+        expiresAt:
+          type: string
+          format: date-time
+          description: Vigencia del código (`expires_at`). Informativa; una autorización abierta no se corta sola al vencer.
+          example: '2026-12-08T03:00:00Z'
+        config:
+          $ref: '#/components/schemas/OperationalConfig'
+    TripAuthorizationConflict:
+      allOf:
+      - $ref: '#/components/schemas/Error'
+      - type: object
+        required:
+        - reason
+        properties:
+          reason:
+            type: string
+            enum:
+            - code_used
+            - open_authorization
+          authorization:
+            $ref: '#/components/schemas/TripAuthorization'
+    CloseAuthorizationRequest:
+      type: object
+      properties:
+        closedAt:
+          type: string
+          format: date-time
+          description: |
+            Hora en que el conductor terminó el viaje o el seguimiento (reloj del teléfono, UTC).
+            Opcional. La API la usa si cae entre el canje y ahora; si no, usa ahora.
+          example: '2026-12-07T21:40:12.512Z'
+    CloseAuthorizationResponse:
+      type: object
+      required:
+      - authorizationID
+      - closedAt
+      properties:
+        authorizationID:
+          type: string
+          format: uuid
+        closedAt:
+          type: string
+          format: date-time
+        tripID:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: Viaje que se pasó a FINALIZADO, si la autorización tenía uno.
     HubRawPayload:
       type: object
       description: |
@@ -1497,7 +2509,7 @@ components:
       properties:
         User_avl:
           type: string
-          description: '`avlUserCode` del login (`Rusertech_Mobile`). La API no lo usa para autenticar.'
+          description: '`avlUserCode` del login (`Rusertech_Mobile`). La API no lo usa para autenticar. Desde 1.2.0 no hay login: la app lo omite.'
           example: Rusertech_Mobile
         Asset:
           type: string
@@ -1505,7 +2517,7 @@ components:
           example: FFT540
         MobileCode:
           type: string
-          description: 'Marca de fila mobile (`avlUserCode`). Si no viene, la API la agrega: es la que activa el índice `telemetry_mobile_dedupe`.'
+          description: 'Marca de fila mobile (`avlUserCode`). Si no viene, la API la agrega: es la que activa el índice `telemetry_mobile_dedupe`. Desde 1.2.0 la app lo omite y, con Bearer, la API siempre pone el código del avl_user `Rusertech_Mobile` del tenant.'
           example: Rusertech_Mobile
         DriverDNI:
           type: string
@@ -1571,8 +2583,38 @@ components:
           - string
           - 'null'
           format: uuid
-          description: Viaje activo, o null en Seguimiento Libre. Si no es un viaje del tenant, el punto se guarda igual pero el evento no va a `trip_events`.
+          description: Viaje activo, o null en Seguimiento Libre. Si no es un viaje del tenant, el punto se guarda igual pero el evento no va a `trip_events`. Desde 1.2.0 el seguimiento libre también tiene viaje (`trip_type = free`).
           example: 41362390-31be-45a3-9a52-e133a5c745ee
+        AuthorizationId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: |
+            Desde 1.2.0. Autorización vigente **al capturar** el punto o el evento (guardada en la fila
+            de Room). La API la valida contra la ventana de la autorización usando `Date`; si no
+            coincide, guarda igual y agrega `AuthWarning`. La 1.1.x no la manda.
+          example: 0c8e5d2a-7b14-4e39-a6f1-3d92b8c47e05
+        DeviceId:
+          type: string
+          format: uuid
+          readOnly: true
+          description: Desde 1.2.0. **Lo agrega la API** al `raw_payload` con Bearer (`mobile_devices.id`). Si la app lo manda, se reemplaza.
+        AuthWarning:
+          type: string
+          readOnly: true
+          enum:
+          - sin_autorizacion
+          - autorizacion_desconocida
+          - fuera_de_ventana
+          - patente_distinta
+          description: |
+            Desde 1.2.0. **Lo agrega la API** cuando un punto con Bearer no encaja en una autorización
+            del teléfono. El punto se guarda igual (nunca 422 por esto, R2):
+            - `sin_autorizacion`: no trae `AuthorizationId`;
+            - `autorizacion_desconocida`: no es una autorización de este teléfono;
+            - `fuera_de_ventana`: `Date` cae más de 5 min antes del canje o después del cierre;
+            - `patente_distinta`: `Asset` no es la patente de la autorización.
         DriverState:
           $ref: '#/components/schemas/DriverState'
         Meta:
@@ -1584,7 +2626,9 @@ components:
           description: |
             Detalle del evento. **Todos los valores son strings.** Claves por evento en `EventCode`.
             Claves que puede llevar cualquier evento:
-            - `staleLocation: "true"` + `staleAgeSeconds: "<s>"`: no había fix; va la última posición conocida.
+            - `staleLocation: "true"` + `staleAgeSeconds: "<s>"`: no había un fix reciente (de hasta
+              2 min, desde la app 1.1.1); va la última posición conocida y `staleAgeSeconds` es la
+              antigüedad de su fix GPS.
             - `queuedUntilFix: "true"`: no había ninguna posición; se envió recién con el primer fix.
           example:
             lugar: estación de servicio
@@ -1632,8 +2676,9 @@ components:
       - stopped_sanitary
       - null
       description: |
-        Estado operativo del conductor **al momento del envío** (no de la captura: un punto
-        guardado offline sale con el estado vigente cuando se sincroniza). La API no lo usa para
+        Estado operativo del conductor. Hasta 1.1.x, **al momento del envío** (un punto guardado
+        offline sale con el estado vigente cuando se sincroniza). Desde 1.2.0, **al capturar**:
+        se guarda en la fila de Room (R1). La API no lo usa para
         `trips.driver_state`: ese lo cambian solo los eventos de la tabla `EventCode`.
       example: en_route
     IngestResult:
@@ -1670,17 +2715,22 @@ components:
           description: Ítems que ya estaban (mismo vehículo + `Date` + `Code`) o repetidos dentro del lote.
     CreateTripRequest:
       type: object
-      required:
-      - vehicleId
-      - driverId
+      description: |
+        Con `X-Hub-Api-Key` (1.1.x) son obligatorios `vehicleId` y `driverId`. Con Bearer (1.2.0) es
+        obligatorio `authorizationID` y `vehicleId`/`driverId` se ignoran: salen de la autorización.
       properties:
+        authorizationID:
+          type: string
+          format: uuid
+          description: Desde 1.2.0, obligatorio con Bearer. Autorización abierta de este teléfono, de tipo `trip` y sin viaje.
+          example: 0c8e5d2a-7b14-4e39-a6f1-3d92b8c47e05
         vehicleId:
           type: string
-          description: '**Patente**, no UUID (la API resuelve el vehículo). También acepta `plate`.'
+          description: '**Patente**, no UUID (la API resuelve el vehículo). También acepta `plate`. Obligatorio con `X-Hub-Api-Key`.'
           example: FFT540
         driverId:
           type: string
-          description: '**DNI**, no UUID (la API resuelve el conductor). También acepta `driverDocument`.'
+          description: '**DNI**, no UUID (la API resuelve el conductor). También acepta `driverDocument`. Obligatorio con `X-Hub-Api-Key`.'
           example: '12345678'
         originAddress:
           type:
@@ -1824,8 +2874,7 @@ components:
           type:
           - string
           - 'null'
-          description: URL firmada
-          válida 10 minutos.: null
+          description: URL firmada, válida 10 minutos.
     Health:
       type: object
       properties:

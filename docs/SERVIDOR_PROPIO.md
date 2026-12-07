@@ -15,7 +15,7 @@ servidor físico de Rusertech, sin servicios de terceros pagos.
 |---|---|---|---|
 | API (Next.js) | Vercel, región `gru1` | Node.js 20 LTS + `systemd`, detrás de nginx | No |
 | HTTPS | lo pone Vercel | nginx + certificado Let's Encrypt, gratis | No |
-| Base de datos | Supabase (us-west-2) | PostgreSQL 16 + PostGIS | No: solo `DATABASE_URL` |
+| Base de datos | Supabase (us-west-2) | PostgreSQL 17 + PostGIS | No: solo `DATABASE_URL` |
 | Fotos de carga | Supabase Storage | disco del servidor o MinIO | **Sí**: `storage.ts` |
 | Correo | Resend; SMTP propio listo | servidor de correo propio (Postfix) | No: variables `SMTP_*` |
 | Variables secretas | panel de Vercel | `/etc/rusertech/api.env` (permisos 600) | No |
@@ -52,8 +52,10 @@ Esto es lo que hay que pedirle al colega que lo prepara.
 ## Instalación (resumen, en el servidor)
 
 ```bash
-# Node 20 LTS, nginx, certbot, PostgreSQL 16 + PostGIS
-sudo apt install -y nginx certbot python3-certbot-nginx postgresql-16 postgresql-16-postgis-3
+# Node 20 LTS, nginx, certbot, PostgreSQL 17 + PostGIS (la misma versión mayor
+# que Supabase: un dump de la 17 no se restaura limpio en la 16). Si Ubuntu no
+# trae la 17, se agrega antes el repositorio oficial de PostgreSQL (apt.postgresql.org).
+sudo apt install -y nginx certbot python3-certbot-nginx postgresql-17 postgresql-17-postgis-3
 # (Node 20: desde el repositorio oficial de NodeSource)
 
 # Firewall: solo SSH y web hacia afuera
@@ -153,8 +155,12 @@ curl -s -H "X-Hub-Api-Key: <API_KEY>" https://api.rusertech.com/api/v1/health
 
 ## Base de datos
 
-- PostgreSQL 16 con **PostGIS** y el **mismo esquema** que la base actual. La
-  web del SaaS también tiene que apuntar ahí.
+- PostgreSQL **17** con **PostGIS** y el **mismo esquema** que la base actual.
+  La base de Supabase es PostgreSQL 17.6 con PostGIS 3.3.7 (verificado por el
+  auditor el 07/12): el servidor tiene que tener la misma versión mayor o una
+  más nueva. La web del SaaS también tiene que apuntar ahí.
+- **Hasta la mudanza, Supabase en el plan pago**, para que la base no se pause
+  sola por inactividad.
 - **Mudanza de datos:** `pg_dump` de Supabase y `pg_restore` en el servidor,
   en una ventana sin tráfico.
 - Un usuario `rusertech_api` con permisos solo sobre las tablas que usa la
@@ -192,6 +198,10 @@ cambia. La app no se toca. Se implementa cuando esté el servidor.
   `tenant_mail_settings`.
 - Al salir de Vercel deja de existir su bloqueo del puerto 25, pero igual se
   envía por 587 o 465 con usuario y contraseña.
+- **El SOS no depende del correo propio hasta probarlo.** Un servidor de
+  correo nuevo o mal configurado manda a spam. Hasta verificar la entrega real
+  (Gmail, Outlook y el correo de cada cliente), el envío principal sigue por
+  Resend o por el SMTP de un proveedor; el servidor propio entra después.
 
 ## Watchdog de silencio
 
@@ -214,6 +224,11 @@ La app solo conoce la dirección de la API: `BACKEND_BASE_URL` en
 2. Compilar e instalar un APK nuevo en todos los teléfonos.
 
 ## Orden de la mudanza, sin cortar el servicio
+
+**Cuándo:** después de terminar la activación por teléfono (fases F2 a F5 del
+plan de activación) y su prueba de campo, sobre Vercel + Supabase. No se mudan
+a la vez la infraestructura y la forma en que se identifica cada teléfono: si
+algo falla, no se sabría cuál de los dos cambios lo causó.
 
 1. Servidor listo: Node, nginx con HTTPS, PostgreSQL + PostGIS, correo con
    SPF, DKIM, DMARC y PTR.
@@ -250,4 +265,4 @@ La app solo conoce la dirección de la API: `BACKEND_BASE_URL` en
 | Deploy automático en cada push | script de deploy manual. Más adelante, GitHub Actions por SSH, gratis |
 | Escala sola ante picos | un servidor tiene techo; para la flota actual sobra |
 | Sin mantenimiento del sistema | actualizaciones de Ubuntu, certificados (certbot lo renueva solo), respaldo |
-| Alta disponibilidad | un solo servidor es un solo punto de falla: respaldo diario y monitoreo del health |
+| Alta disponibilidad | un solo servidor es un solo punto de falla: si se cae, los teléfonos guardan todo en Room pero **ningún SOS sale por email**. Respaldo diario fuera del servidor y un **monitoreo externo** (un servicio fuera del servidor que consulte el health cada minuto y avise por otro canal si no responde) |
