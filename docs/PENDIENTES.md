@@ -46,6 +46,8 @@ Reportes: `Desktop\Rusertech_Auditoria\auditorias\`.
 | P-43 | Android 12+ con ubicación "Aproximada": el fix único exige ubicación precisa y no se pide nunca; el SOS en cola sin posición no se libera con el seguimiento detenido. Pedirlo con COARSE y `PRIORITY_BALANCED_POWER_ACCURACY`. | `data/repository/SosRepository.kt` | fixes SOS · servicio-oem (r3) |
 | P-44 | Indicador en memoria de eventos sin GPS: `AtomicReference<Boolean?>` con `compareAndSet(null, …)` para que una relectura nunca pise el `true` de un evento recién encolado (ventana de milisegundos). | `data/repository/EventRepository.kt` | fixes SOS · offline-sync (r3) |
 | P-45 | El REPLACE que drena la cola tras un envío inmediato exitoso puede cortar un lote del worker en curso (se reenvía; el servidor lo descarta): usar REPLACE solo si el trabajo único no está corriendo. | `data/repository/EventRepository.kt` | fixes SOS · offline-sync (r3) |
+| P-46 | La pantalla encendida con un SOS esperando el GPS deja el teléfono entero desbloqueado (hasta 15 min, más con P-41): bajar el tope, o advertir en el diálogo de cerrar sesión si hay un SOS en cola (el logout lo borra). Aceptar el trade-off en `DECISIONES.md` si se mantiene. | `ui/tracking/TrackingScreen.kt` | APK 1.1.2 · seguridad |
+| P-47 | La API key del tenant está en texto plano en DataStore (P7 del estado del auditor): cifrarla con Keystore AES-GCM o usar la credencial por instalación de 1.2.0 antes del primer APK a un cliente. El APK de debug no sale del Redmi de pruebas. | `data/local/prefs/UserPreferences.kt` | APK 1.1.2 · seguridad |
 
 ### Robustez general (previos a A1, detectados en su auditoría)
 

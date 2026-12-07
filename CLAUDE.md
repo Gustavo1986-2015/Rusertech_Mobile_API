@@ -43,12 +43,13 @@ Rusertech Web**. Endpoints y contrato en `README.md` y `docs/`.
 
 ## Estado (06/12/2026)
 
-- **07/12:** commits locales sin push sobre `origin/main` (`2f4bb8c`, el que
-  está desplegado):
-  - `52e7453`: contrato 1.2.0 (F1, solo docs);
-  - `1a984fc`: el email y el webhook avisan la posición vieja (A1);
-  - el commit de docs que le sigue: referencia HTML regenerada con
-    `docs/tools/generar_referencia.py`, `PENDIENTES.md`.
+- **07/12:** en `origin/main` y desplegado:
+  - contrato 1.2.0 (F1, solo docs), con secciones propias en Swagger para la
+    activación por teléfono y la autorización por viaje;
+  - el email y el webhook avisan la posición vieja (A1);
+  - advertencia del email legible (`#8a4b00` sobre `#fff3e0`) y con fecha
+    cuando el fix es de otro día (P-22, `2026-12-07_fixes_sos.md`).
+  La referencia HTML se regenera con `docs/tools/generar_referencia.py`.
   Auditoría de F1: 5 ⚠️ de diseño abiertos que bloquean F2/F3 (ver
   `Rusertech_Auditoria\auditorias\2026-12-07_F1_contrato.md`).
 
