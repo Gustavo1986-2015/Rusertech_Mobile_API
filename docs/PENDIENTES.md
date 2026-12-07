@@ -23,30 +23,37 @@ Reportes: `Desktop\Rusertech_Auditoria\auditorias\`.
 | P-5 | Fotos: usar `freshLocation()` en vez del último fix sin límite, y marcar la posición vieja en el adjunto (requiere Room v7 y el contrato de attachments). | `ui/attachments/AttachmentsViewModel.kt:71` | A1 · offline-sync, servicio-oem |
 | P-6 | `hadFreshFix` del SOS repetido tomado del resultado real del guardado (`SavedPosition`) y no de si había fix en memoria. Hoy un SOS guardado como CURRENT por la gracia de 2 min y una segunda pulsación con fix nuevo generan dos avisos (de más, nunca de menos). | `data/repository/SosRepository.kt` | A1 · tracking-gps |
 | P-7 | Tests de integración de `EventRepository.createEvent` (rama Room con heartbeat) y de `SosRepository` (ventana, reconfirm, fix único), con DAO en memoria. Incluye un `EventDaoTest` que fije que `getUnsynced` trae el SOS primero y excluye los `awaitingFix`. | `app/src/test/` | A1 · offline-sync (r2 y r3) |
-| P-16 | Con la fuente del sistema al 150 %, "Guardado" y "posición vieja" (12 sp negrita) pueden no entrar en el botón SOS de 116 dp. Limitar la escala de fuente del contenido del botón a 1,3 y confirmarlo con una captura en el Redmi a fuente máxima. | `ui/common/SosHoldButton.kt` | A1 · ux-conductor (r3) |
-| P-17 | Una pulsación repetida dice "En cola · sin GPS" aunque el fix único ya liberó y envió el SOS. En `reconfirm`, con `QUEUED_NO_POSITION`, consultar `countAwaitingFix()`: si es 0, devolver SAVED / SAVED_OFFLINE. | `data/repository/SosRepository.kt` | A1 · ux-conductor (r3) |
 | P-18 | El SOS liberado por el fix único no informa la precisión ni pasa el filtro de `maxAccuracyMeters`: agregar `accuracyM` (y la demora del fix, `fixDelaySeconds`) al Meta del SOS resuelto, y que el email de "ubicación posterior" diga cuánto después del aviso. Requiere ampliar el contrato. | `data/repository/SosRepository.kt`, `EventRepository.onFixAvailable`, API `notifier.ts` | A1 · tracking-gps, ux-conductor (r3) |
 | P-19 | Con el seguimiento detenido, un SOS guardado con posición vieja (`SAVED_STALE`) no recibe nunca la posición actual. Pedir el fix único también en ese caso y mandar un segundo SOS con la posición actual (uno de más, nunca uno de menos). Va con P-4. | `data/repository/SosRepository.kt` | A1 · tracking-gps, servicio-oem (r2 y r3) |
-| P-20 | `reconfirm` coalescido puede saltear un SOS creado después de que empezó la sincronización en curso: marca `rerun` que vuelva a correr `syncPending` una vez al terminar. | `data/repository/SosRepository.kt` | A1 · offline-sync (r3) |
 | P-21 | Test de la rama Room de `emitHeartbeat` (`takeIf { it >= 0 }`), sacando el cálculo a una función pura. | `service/TrackingService.kt` | A1 · tracking-gps (r3) |
-| P-22 | Email: color de la advertencia `#b26a00` → `#8a4b00` (contraste 4,5:1) y, con antigüedades de 24 h o más, sumar el día a la hora estimada del fix. | API `src/lib/notifier.ts` | A1 · ux-conductor, api-contrato (r3) |
 | P-23 | Cerrar la gracia de 2 min frente al reloj atrasado: guardar el último desfase observado (`location.time − System.currentTimeMillis()`) y sumarlo a la antigüedad de Room. Toca `service/`. | `service/`, `EventRepository` | A1 · seguridad (r3) |
-| P-25 | Un SOS liberado por el fix único que no se pudo enviar (sin red en ese momento) no tiene quién lo envíe si el seguimiento no corrió desde el login (no hay `SyncWorker` agendado). Al resolver filas en `onFixAvailable`, encolar un `OneTimeWorkRequest<SyncWorker>` único con red requerida. Va con P-13. | `data/repository/EventRepository.kt`, `worker/` | A1 · offline-sync (verificación r3) |
-| P-26 | Con la app abierta sin interrupción no hay reintento del fix único después de los 2 min: bucle cada ~150 s con `repeatOnLifecycle(RESUMED)` en la pantalla principal mientras haya un SOS en cola. | `ui/tracking/TrackingScreen.kt` | A1 · offline-sync (verificación r3) |
 | P-27 | Contrato 1.2.0 (F1): resolver en el texto del contrato los 🟡 6 a 12 de su auditoría (canje reintentado tras el vencimiento, `completeTrip` con Bearer limitado al teléfono, 422 por patente con Bearer, límite por IP en activaciones masivas, 1.1.x con códigos nuevos entre F2 y F3, inconsistencias de documentación, health sin credencial para el monitoreo). Los ⚠️ 1 a 5 de F1 bloquean F2/F3 y son gate del auditor externo. | API `docs/openapi.yaml`, `docs/METODOS_APP.md` | F1 · api-contrato |
 | P-28 | "Detener" desde la notificación corta el seguimiento con el teléfono bloqueado y sin avisar al operador: que abra la app con confirmación, emitir un `MOB_` de detención manual y `setAuthenticationRequired(true)` en Android 12+. Va con el Bloque 2 (alertas de manipulación). | `service/TrackingService.kt` | APK 1.1.1 · seguridad |
+| P-29 | TalkBack no anuncia el resultado del SOS: `liveRegion = Polite` (o `stateDescription`) sobre el texto del botón. | `ui/common/SosHoldButton.kt` | fixes SOS · ux-conductor |
+| P-30 | Fuera de la pantalla principal (Eventos, Mapa, Adjuntos) no se reintenta el fix único (ni al volver ni cada 150 s), no se mantiene la pantalla encendida y el botón SOS de Eventos no muestra "En cola" persistente: llevarlo a un nivel común (NavHost o Activity). | `ui/events/EventsScreen.kt` | fixes SOS · ux-conductor |
+| P-31 | `pushQueue` y `requestFixForQueuedSos` usan la identidad capturada al primer toque: leer `prefs.snapshot()` en cada vuelta (logout + login de otro conductor en medio, muy improbable). | `data/repository/SosRepository.kt` | fixes SOS · offline-sync |
+| P-32 | Logout: cancelar los trabajos de WorkManager antes de la purga, no después. | `data/repository/UserRepository.kt` | fixes SOS · seguridad |
+| P-33 | `Mutex` también en `LocationRepository.syncPending` (hoy dos envíos simultáneos suben el mismo lote de puntos; el servidor lo descarta). | `data/repository/LocationRepository.kt` | fixes SOS · servicio-oem |
+| P-34 | MIUI con el inicio automático apagado: con el proceso muerto, el trabajo único corre recién al abrir la app. Volver a mostrar la guía de inicio automático mientras haya un SOS sin enviar, y probarlo en campo. | `ui/mode/ModeSelectionScreen.kt`, `util/OemUtil` | fixes SOS · servicio-oem, offline-sync |
+| P-35 | Email: antigüedades absurdas (más de 30 días) pasan al texto genérico. | API `src/lib/notifier.ts` | fixes SOS · api-contrato |
+| P-36 | Email: la línea "Fecha/hora" (`7/12/2026, 00:05:12`) y la advertencia (`del 6/12 a las 23:50`) usan formatos distintos; unificar en dd/mm HH:mm. | API `src/lib/notifier.ts` | fixes SOS · ux-conductor (r2) |
+| P-37 | Cuando el fix libera un SOS en cola, el botón pasa de "En cola" a reposo sin aviso: mostrar "Guardado · enviando" durante `sosFeedbackMs` en la transición. | `ui/tracking/TrackingViewModel.kt` | fixes SOS · ux-conductor (r3) |
+| P-38 | Perfil de custodia (SOS silencioso): el "En cola" persistente y la pantalla encendida no pueden aplicarse; no derivar la UI de `observeAwaitingSos` en ese perfil. Va con el Bloque 2. | `ui/tracking/TrackingScreen.kt` | fixes SOS · ux-conductor (r3) |
+| P-39 | El servicio llama en línea `onFixAvailable` → `syncPending` y `createEvent` → envío inmediato (MOB_STOP, MOB_RESUME, LOW_BATTERY), y ambos pueden esperar el candado de la sincronización (peor caso ~3 min con mala señal; el buffer de 64 fixes lo absorbe). Lanzarlo en el scope de aplicación. Toca `service/`. | `data/repository/EventRepository.kt`, `service/TrackingService.kt` | fixes SOS · servicio-oem (r2) |
+| P-40 | Tests de la sincronización: `EventDaoTest` (SOS primero, exclusión de `awaitingFix`, `countAwaitingSos`), decisión por código HTTP como función pura, y `SyncWorker` con `work-testing` (dependencia nueva: gate del auditor externo). | `app/src/test/` | fixes SOS · offline-sync (r2) |
+| P-41 | El tope de 15 min de pantalla encendida se reinicia al rotar el teléfono o al volver de otra pantalla: guardar el inicio en el ViewModel (`elapsedRealtime`) y calcular el resto. | `ui/tracking/TrackingScreen.kt`, `TrackingViewModel.kt` | fixes SOS · servicio-oem (r3) |
+| P-42 | Dentro del candado, saltear el envío inmediato si la fila ya quedó enviada por el trabajo único (doble subida rara; el servidor la descarta). | `data/repository/EventRepository.kt` | fixes SOS · servicio-oem (r3) |
+| P-43 | Android 12+ con ubicación "Aproximada": el fix único exige ubicación precisa y no se pide nunca; el SOS en cola sin posición no se libera con el seguimiento detenido. Pedirlo con COARSE y `PRIORITY_BALANCED_POWER_ACCURACY`. | `data/repository/SosRepository.kt` | fixes SOS · servicio-oem (r3) |
+| P-44 | Indicador en memoria de eventos sin GPS: `AtomicReference<Boolean?>` con `compareAndSet(null, …)` para que una relectura nunca pise el `true` de un evento recién encolado (ventana de milisegundos). | `data/repository/EventRepository.kt` | fixes SOS · offline-sync (r3) |
+| P-45 | El REPLACE que drena la cola tras un envío inmediato exitoso puede cortar un lote del worker en curso (se reenvía; el servidor lo descarta): usar REPLACE solo si el trabajo único no está corriendo. | `data/repository/EventRepository.kt` | fixes SOS · offline-sync (r3) |
 
 ### Robustez general (previos a A1, detectados en su auditoría)
 
 | N.º | Qué | Dónde | Origen |
 |---|---|---|---|
 | P-8 | `CoroutineExceptionHandler` global en el `@ApplicationScope` que registre el error: hoy una excepción no capturada en un `appScope.launch` cierra la app (el SOS ya está protegido). | `di/AppModule.kt` | A1 · offline-sync |
-| P-9 | Logs de release: quitar o bajar a debug el log con la consulta de geocodificación y el de `UserRepository` con datos de la sesión. | `ui/map/MapViewModel.kt:171`, `data/repository/UserRepository.kt:135` | A1 · seguridad |
-| P-10 | `LocationDao.getMostRecent()` ordenado por `id` (orden de inserción) en vez de `timestamp`, que mezcla hora GPS (puntos) y hora del teléfono (heartbeats). | `data/local/db/LocationDao.kt:28` | A1 · offline-sync |
 | P-11 | Un 422 descarta el lote entero de eventos (hasta 30), no solo el inválido: un SOS en el mismo lote que un evento mal formado se perdería. Enviar de a uno el lote rechazado, o separar los SOS. | `data/repository/EventRepository.kt` (`syncPending`) | A1 · offline-sync |
 | P-12 | `toHubPayload` arma `driverState`, patente y batería con el estado del momento del envío, no con el de la fila. Guardarlos en el evento al crearlo. | `data/repository/EventRepository.kt` | A1 · offline-sync |
-| P-24 | `EventRepository.syncPending` con 5xx no lanza: el `SyncWorker` devuelve éxito sin backoff y los eventos esperan al siguiente período (los puntos sí lanzan). | `data/repository/EventRepository.kt`, `SyncWorker` | A1 · offline-sync (r3) |
-| P-13 | Sincronizar apenas vuelve la red (`NetworkCallback` o trabajo único inmediato). Hoy, sin una pulsación nueva, un SOS guardado sin red espera al `SyncWorker` periódico (15 min). | `data/`, `worker/` | A1 · offline-sync |
 
 ### API
 
@@ -57,7 +64,18 @@ Reportes: `Desktop\Rusertech_Auditoria\auditorias\`.
 
 ## Hechos
 
-(Todavía ninguno.)
+| N.º | Qué se hizo | Versión / reporte |
+|---|---|---|
+| P-9 | sin la dirección buscada ni el id del viaje en release | app 1.1.2 / API · `2026-12-07_fixes_sos.md` |
+| P-10 | ordenado por `id`, con test | app 1.1.2 / API · `2026-12-07_fixes_sos.md` |
+| P-13 | para eventos: trabajo único `rusertech_sync_now` agendado antes del envío inmediato (los puntos siguen con el periódico) | app 1.1.2 / API · `2026-12-07_fixes_sos.md` |
+| P-16 | escala máxima 1,3 y una línea por texto; falta la captura en el Redmi a fuente máxima | app 1.1.2 / API · `2026-12-07_fixes_sos.md` |
+| P-17 | `reconfirm` mira `countAwaitingSos()` | app 1.1.2 / API · `2026-12-07_fixes_sos.md` |
+| P-20 | `pushQueue` con marca `rerun` | app 1.1.2 / API · `2026-12-07_fixes_sos.md` |
+| P-22 | color con fondo propio (también en modo oscuro) y fecha cuando el fix es de otro día | app 1.1.2 / API · `2026-12-07_fixes_sos.md` |
+| P-24 | 5xx, 401 y 429 salen como falla y el `SyncWorker` reintenta (trabajo único: backoff lineal de 3 min, 12 reintentos); 403 termina sin reintentar | app 1.1.2 / API · `2026-12-07_fixes_sos.md` |
+| P-25 | `onFixAvailable` agenda el trabajo único antes de enviar | app 1.1.2 / API · `2026-12-07_fixes_sos.md` |
+| P-26 | reintento cada 150 s; pantalla encendida con el seguimiento detenido (tope 15 min, con la ubicación activada, permiso de ubicación precisa y batería > 20 % o cargando); botón en "En cola" mientras haya un SOS esperando el GPS | app 1.1.2 / API · `2026-12-07_fixes_sos.md` |
 
 ## Para la planilla de campo
 
@@ -70,5 +88,10 @@ Reportes: `Desktop\Rusertech_Auditoria\auditorias\`.
   `intervalIdleSeconds` remoto alto con el vehículo quieto. El email del
   operador cuenta solo con la API del aviso desplegada (commit `1a984fc`);
   antes, T7 se evalúa en la base y en la pantalla del teléfono.
+- Botón SOS con la fuente del sistema al máximo: capturas en SAVED_STALE y
+  QUEUED_NO_POSITION, en la pantalla principal y en Eventos (P-16).
+- SOS sin red con el seguimiento nunca iniciado, app cerrada: al volver la
+  red, ¿sale solo? Con y sin inicio automático de MIUI (P-34). Mirar
+  `adb logcat SyncWorker:I *:S` y `dumpsys jobscheduler | findstr rusertech`.
 - Redmi: activar el inicio automático de la app (Seguridad → Permisos →
   Inicio automático) antes de B1 (Doze) y C1 (reinicio). Hoy está denegado.

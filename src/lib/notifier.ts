@@ -105,7 +105,7 @@ async function sendEmail(to: string, e: NotifiableEvent): Promise<void> {
   // ubicación: es lo primero que tiene que leer quien despacha la ayuda.
   const html = `
     <h2>${escapeHtml(subject)}</h2>
-    ${warning ? `<p style="color:#b26a00"><b>⚠ ${escapeHtml(warning)}</b></p>` : ''}
+    ${warning ? `<p style="color:#8a4b00;background:#fff3e0;padding:6px 8px"><b>⚠ ${escapeHtml(warning)}</b></p>` : ''}
     <ul>
       <li><b>Evento:</b> ${escapeHtml(eventLabel(e.code))} (${escapeHtml(e.code)})</li>
       <li><b>Conductor (DNI):</b> ${escapeHtml(e.driverDni ?? 'no informado')}</li>
@@ -113,7 +113,7 @@ async function sendEmail(to: string, e: NotifiableEvent): Promise<void> {
       <li><b>Fecha/hora:</b> ${fecha}</li>
       <li><b>Ubicación:</b> <a href="${mapsLink(e.latitude, e.longitude)}">
           ${e.latitude}, ${e.longitude}</a>${
-            warning ? ` <b style="color:#b26a00">(${escapeHtml(subjectSuffix(e).replace(' · ', ''))})</b>` : ''
+            warning ? ` <b style="color:#8a4b00;background:#fff3e0">(${escapeHtml(subjectSuffix(e).replace(' · ', ''))})</b>` : ''
           }</li>
       ${e.tripId ? `<li><b>Viaje:</b> ${escapeHtml(e.tripId)}</li>` : ''}
     </ul>`;
@@ -130,6 +130,9 @@ export function subjectSuffix(e: Pick<NotifiableEvent, 'staleLocation' | 'queued
 
 /** Antigüedad mínima (s) para dar hora y antigüedad concretas en el aviso. */
 const STALE_DETAIL_MIN_SECONDS = 120;
+
+/** Antigüedad (s) desde la que el aviso da también la fecha del fix. */
+const STALE_SHOW_DATE_SECONDS = 24 * 3600;
 
 /**
  * Advertencia cuando la ubicación del aviso no es la del momento del evento.
@@ -149,14 +152,24 @@ export function positionWarningText(
       e.staleAgeSeconds >= STALE_DETAIL_MIN_SECONDS &&
       Number.isFinite(eventMs)
     ) {
-      const fixTime = new Date(eventMs - e.staleAgeSeconds * 1000).toLocaleTimeString('es-AR', {
+      const fixDate = new Date(eventMs - e.staleAgeSeconds * 1000);
+      const fixTime = fixDate.toLocaleTimeString('es-AR', {
         timeZone: TZ,
         hour: '2-digit',
         minute: '2-digit',
         hourCycle: 'h23',
       });
+      // Si el fix es de otro día que el aviso (o de un día o más antes), la
+      // hora sola se leería como de hoy: se suma la fecha.
+      const dia = (d: Date) =>
+        d.toLocaleDateString('es-AR', { timeZone: TZ, day: '2-digit', month: '2-digit' });
+      const fixDia = dia(fixDate);
+      const cuando =
+        e.staleAgeSeconds >= STALE_SHOW_DATE_SECONDS || fixDia !== dia(new Date(eventMs))
+          ? `del ${fixDia} a las ${fixTime}`
+          : `de las ${fixTime}`;
       return (
-        `Posición vieja: es de las ${fixTime} o antes (al menos ${formatAge(e.staleAgeSeconds)} ` +
+        `Posición vieja: es ${cuando} o antes (al menos ${formatAge(e.staleAgeSeconds)} ` +
         'antes del aviso). El teléfono no tenía GPS al momento del aviso.'
       );
     }
