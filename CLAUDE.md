@@ -77,8 +77,8 @@ Rusertech Web**. Endpoints y contrato en `README.md` y `docs/`.
 
 ## PLAN PARA LA PRÓXIMA SESIÓN (dejado el 06/12, sesión al límite)
 
-Pendiente de Gustavo: push de la API (`9611b62` + docs; Vercel despliega
-solo) y auditor externo para los commits locales de la app.
+Al 08/12: la API y la app 1.2.0 (`87cc68d`) están pusheadas; no quedan
+commits locales.
 
 1. **API, endpoints sobre el esquema v2.** Cada uno se documenta PRIMERO en
    `docs/openapi.yaml` (Swagger), `METODOS_APP.md` y `referencia_api.html`, y
@@ -113,7 +113,7 @@ solo) y auditor externo para los commits locales de la app.
      caminata. El GPS (velocidad y ventana de 200 m) queda como respaldo si la
      actividad no está disponible.
    - Requiere el permiso `ACTIVITY_RECOGNITION` (Android 10+, se pide en
-     tiempo de ejecución). Toca `service/`: auditor externo y prueba de campo
+     tiempo de ejecución). Toca `service/`: agentes auditores y prueba de campo
      (embotellamiento real y caminata).
 4. Servidor propio (`docs/SERVIDOR_PROPIO.md`): cuando el colega pase IP y
    dominio. Falta `storage.ts` (fotos en disco/MinIO) y el watchdog.
@@ -183,10 +183,14 @@ En corto:
 - Reporte por cambio en `Rusertech_Auditoria\auditorias\AAAA-MM-DD_<tema>.md`
   (con el anexo de cada auditor) y `ESTADO_PARA_AUDITOR_EXTERNO.md` al día. El
   commit cita el reporte.
-- Sin ❌ abiertos se pushea sin esperar al auditor externo, salvo sus gates:
-  SQL a aplicar, F3/F4/F5 y la rotación de claves de F7, el primer APK a un
-  cliente, cambios de toolchain o dependencias, aceptar un ⚠️ de seguridad o
-  de pérdida de datos, y la mudanza al servidor propio.
+- **Desde el 08/12/2026 no hay auditor externo** (decisión de Gustavo): el
+  único auditor es Claude con los agentes `auditor-*`. Sin ❌ abiertos, se
+  pushea con el sí de Gustavo.
+- Los que eran gates del auditor externo ahora los decide Gustavo, de forma
+  explícita y después de la auditoría de los agentes: SQL a aplicar, F3/F4/F5
+  y la rotación de claves de F7, el primer APK a un cliente, cambios de
+  toolchain o dependencias, aceptar un ⚠️ de seguridad o de pérdida de datos,
+  y la mudanza al servidor propio.
 
 ## Comandos
 
