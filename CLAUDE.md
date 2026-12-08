@@ -43,6 +43,14 @@ Rusertech Web**. Endpoints y contrato en `README.md` y `docs/`.
 
 ## Estado (06/12/2026)
 
+- **08/12:** activación por teléfono **en producción** (`f72edcf`):
+  - endpoints `POST /api/v1/mobile/activate` y `GET /api/v1/mobile/activate/{requestID}`;
+  - SQL `sql/2026-12-07_activacion_F2.sql` aplicado con autorización de Gustavo;
+  - CUIT de prueba de `demo`: `30000000007`;
+  - el operador aprueba por SQL (`select mobile_approve_activation('<requestID>');`) y rechaza con `mobile_reject_activation`;
+  - el Bearer y la autorización por viaje todavía no existen;
+  - reporte en `Rusertech_Auditoriauditorias6-12-08_activate_en_produccion.md`.
+
 - **07/12:** en `origin/main` y desplegado:
   - contrato 1.2.0 (F1, solo docs), con secciones propias en Swagger para la
     activación por teléfono y la autorización por viaje;
