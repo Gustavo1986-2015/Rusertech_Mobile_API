@@ -48,7 +48,8 @@ Rusertech Web**. Endpoints y contrato en `README.md` y `docs/`.
   - SQL `sql/2026-12-07_activacion_F2.sql` aplicado con autorización de Gustavo;
   - CUIT de prueba de `demo`: `30000000007`;
   - el operador aprueba por SQL (`select mobile_approve_activation('<requestID>');`) y rechaza con `mobile_reject_activation`;
-  - el Bearer y la autorización por viaje todavía no existen;
+  - F3 en producción (`279e051`): Bearer del teléfono en todos los endpoints y métodos 14 a 16 (código por viaje); SQL `sql/2026-12-08_autorizacion_F3.sql` aplicado; códigos con `select * from fn_mobile_generar_codigo_viaje('<tenant>','<driver>','<vehicle>','trip');`;
+  - regla de Gustavo: todo endpoint documentado tiene que estar funcionando en producción;
   - reporte en `Rusertech_Auditoriauditorias6-12-08_activate_en_produccion.md`.
 
 - **07/12:** en `origin/main` y desplegado:
