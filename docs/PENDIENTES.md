@@ -94,6 +94,9 @@ Reporte: `2026-12-08_activate_en_produccion.md`. Los ⚠️ marcados "antes de B
 | P-70 | `revoked_at` en un código ya canjeado no cierra la autorización abierta: definir si la revocación del operador corta el viaje (F6). | `src/lib/tripAuthorizations.ts` | F3 · base 🟡 |
 | P-71 | `fn_mobile_generar_codigo_viaje` no rechaza un vehículo bloqueado al generar (el canje sí da 423); los códigos de viaje quedan en claro como los de login (aceptar o hashear en F6). | `sql/2026-12-08_autorizacion_F3.sql` | F3 · base 🟡 |
 | P-72 | `uq_activation_code_por_tenant` existe en producción pero ningún SQL del repo lo crea (`schema_local.sql` tiene un unique global): sumarlo a la réplica local. | `sql/schema_local.sql` | F3 · contrato 🟡 5 |
+| P-73 | ⚠️ Aplicar `sql/2026-12-08_autorizacion_F3b.sql` (código de viaje solo sobre viajes programados o en curso del conductor; `mobile_close_authorization` para el operador). Después, sumar `mobile_close_authorization` a `REQUIRED_FUNCTIONS` del health. | `sql/` | revisión externa F2/F3 · base ⚠️ 1 y 2 |
+| P-74 | ⚠️ Código de verificación en la activación (era P-58, "antes de Bearer"): sin él, quien conozca DNI, nombre y CUIT de un chofer sin teléfono activo puede pedir el alta. Corregir (pantalla de espera muestra el código, la aprobación lo exige) o lo acepta Gustavo en `DECISIONES.md` antes del primer APK 1.2.0 a un cliente. | API + app + web admin | revisión externa F2/F3 · seguridad ⚠️ 2 |
+| P-75 | Autorización huérfana si se BORRA un teléfono (el trigger mira solo el update); pgcrypto en `extensions` (servidor propio); aprobación con `p_driver_id` no exige conductor activo; `schema.prisma` del SaaS sin las columnas nuevas; un barrido de autorizaciones abiertas sin puntos por N horas. | `sql/`, SaaS | revisión externa F2/F3 · base 🟡 |
 
 ## Hechos
 

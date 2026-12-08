@@ -98,7 +98,7 @@ async function sendEmail(to: string, e: NotifiableEvent): Promise<void> {
   const fecha = new Date(e.timestamp).toLocaleString('es-AR', { timeZone: TZ });
 
   // El asunto ya avisa si la ubicación no es la del momento del evento.
-  const subject = alertSubject(e.code, e.plate) + subjectSuffix(e);
+  const subject = alertSubject(e.code, e.plate) + subjectSuffix(e) + originSuffix(e);
   const warning = positionWarningText(e);
   // Los valores vienen del payload de la app: se escapan antes de ir al HTML.
   // La advertencia de posición va arriba de todo y otra vez junto a la
@@ -126,6 +126,17 @@ export function subjectSuffix(e: Pick<NotifiableEvent, 'staleLocation' | 'queued
   if (e.staleLocation) return ' · posición vieja';
   if (e.queuedUntilFix) return ' · ubicación posterior';
   return '';
+}
+
+/**
+ * El evento llegó con la credencial de un teléfono que no tiene esa patente
+ * autorizada: el aviso sale igual (un SOS nunca se descarta), pero el
+ * operador sabe que tiene que verificar el origen antes de actuar.
+ */
+export function originSuffix(e: Pick<NotifiableEvent, 'authWarning'>): string {
+  return e.authWarning === 'patente_distinta' || e.authWarning === 'autorizacion_desconocida'
+    ? ' · origen sin verificar'
+    : '';
 }
 
 /** Antigüedad mínima (s) para dar hora y antigüedad concretas en el aviso. */

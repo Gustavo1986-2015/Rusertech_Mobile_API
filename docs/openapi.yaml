@@ -492,7 +492,7 @@ paths:
         | `status` | Pantalla | Efecto |
         |---|---|---|
         | `pending` | "Aguarde a que se active su cuenta", paso 2 de 3 | Sigue consultando cada `checkAfterSeconds` |
-        | `approved` con `deviceToken` | "Activada" | Guarda la credencial cifrada (Keystore), DNI, nombre y `config`; borra `requestID`; va al ingreso de código |
+        | `approved` con `deviceToken` | "Activada" | Guarda la credencial cifrada (Keystore), DNI, nombre y `config`; va al ingreso de código. Conserva `requestID` hasta el primer pedido con Bearer que no dé 401: si da 401 (otra consulta rotó la credencial), vuelve a consultar y toma la nueva (P-59) |
         | `approved` sin `deviceToken` | Formulario de activación | La credencial ya se entregó a otra consulta: pide una activación nueva |
         | `rejected` | Motivo + "Enviar nueva solicitud" | Borra `requestID` |
         | `expired` | Formulario, con "La solicitud venció" | Ídem |

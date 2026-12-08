@@ -10,7 +10,17 @@
 -- mobile_devices), esta reversión tiene que soltar antes esa FK.
 -- =====================================================================
 
+-- ORDEN: con F3 aplicado, primero 2026-12-08_autorizacion_F3_reversion.sql
+-- (mobile_activation_codes.device_id apunta a mobile_devices).
 begin;
+do $$
+begin
+  if exists (select 1 from information_schema.columns
+              where table_schema = 'public' and table_name = 'mobile_activation_codes'
+                and column_name = 'device_id') then
+    raise exception 'F3 sigue aplicado: correr primero 2026-12-08_autorizacion_F3_reversion.sql';
+  end if;
+end $$;
 set local lock_timeout = '3s';
 set local statement_timeout = '60s';
 

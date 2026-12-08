@@ -8,6 +8,7 @@ import {
   TRIP_CODE_MAX_NOT_FOUND_PER_DEVICE,
   TRIP_CODE_MAX_NOT_FOUND_PER_IP,
   TRIP_CODE_WINDOW_MINUTES,
+  TRIP_STATUS_ACTIVE,
   TRIP_STATUS_ACTIVE_SET,
   TRIP_STATUS_COMPLETED,
   toApiTripStatus,
@@ -202,6 +203,18 @@ async function redeemInTx(
   }
   if (!c.vigente) return { kind: 'not_found' };
 
+  // Viaje cargado por la web: tiene que seguir programado o en curso y ser
+  // de este conductor (o no tener conductor todavía).
+  if (c.trip_id) {
+    const { rows: tr } = await client.query<{ status: string; driver_id: string | null }>(
+      `select status, driver_id from trips where id = $1 and tenant_id = $2 for update`,
+      [c.trip_id, ctx.tenantId],
+    );
+    const t = tr[0];
+    const vivo = t && (t.status === 'PROGRAMADO' || TRIP_STATUS_ACTIVE_SET.includes(t.status));
+    if (!vivo || (t.driver_id && t.driver_id !== c.driver_id)) return { kind: 'not_found' };
+  }
+
   // Otra autorización abierta en este teléfono: no se consume el código.
   const open = await findOpenAuthorization(ctx.device.id, client);
   if (open) return { kind: 'open_authorization', authorization: open };
@@ -216,6 +229,7 @@ async function redeemInTx(
   );
 
   let tripId = c.trip_id;
+  if (tripId) await startPlannedTrip(client, ctx.tenantId, tripId, c.driver_id);
   if (c.operation_type === 'free' && FREE_TRIP_CREATES_TRIP && !tripId) {
     tripId = await tripForFree(client, ctx.tenantId, c);
     if (tripId) {
@@ -231,6 +245,33 @@ async function redeemInTx(
     authorization: toAuthorization({ ...c, trip_id: tripId }),
     tenantId: ctx.tenantId,
   };
+}
+
+/**
+ * Un viaje PROGRAMADO por la web arranca con el canje: pasa a EN_CURSO con
+ * su conductor. Si el vehículo ya tiene otro viaje en curso, queda
+ * programado (el índice de un viaje activo por vehículo manda) y se registra.
+ */
+async function startPlannedTrip(
+  client: PoolClient,
+  tenantId: string,
+  tripId: string,
+  driverId: string,
+): Promise<void> {
+  await client.query('savepoint iniciar_viaje_programado');
+  try {
+    await client.query(
+      `update trips
+          set status = $3, actual_start = coalesce(actual_start, now()),
+              driver_id = coalesce(driver_id, $4), driver_state = 'en_route'
+        where id = $1 and tenant_id = $2 and status = 'PROGRAMADO'`,
+      [tripId, tenantId, TRIP_STATUS_ACTIVE, driverId],
+    );
+  } catch (err) {
+    if (!isUniqueViolation(err)) throw err;
+    await client.query('rollback to savepoint iniciar_viaje_programado');
+    console.error('[trip-auth] el vehículo ya tiene otro viaje en curso; el programado sigue igual', tripId);
+  }
 }
 
 /**
@@ -467,6 +508,13 @@ export async function annotateAuthorization(
       delete p.raw.AuthWarning;
     }
     return;
+  }
+
+  // Lo que mandó el cliente nunca queda: si la consulta falla, el punto se
+  // guarda sin estas claves (solo la API las pone).
+  for (const p of points) {
+    delete p.raw.DeviceId;
+    delete p.raw.AuthWarning;
   }
 
   const ids = [

@@ -24,6 +24,8 @@ export interface NotifiableEvent {
   staleAgeSeconds: number | null;
   /** El evento se envió recién con el primer fix: la posición es posterior (Meta.queuedUntilFix). */
   queuedUntilFix: boolean;
+  /** Con Bearer: el punto no encaja en una autorización del teléfono (ver annotateAuthorization). */
+  authWarning: string | null;
 }
 
 /**
@@ -210,6 +212,7 @@ export async function ingestPoints(
         timestamp: p.timestamp.toISOString(),
         tripId: p.tripId,
         ...positionQuality(p.raw),
+        authWarning: typeof p.raw.AuthWarning === 'string' ? (p.raw.AuthWarning as string) : null,
       });
 
       // Tracking Libre: trip_events.trip_id es NOT NULL, así que un evento

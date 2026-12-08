@@ -217,8 +217,10 @@ export async function findActiveTripByPlate(
        from trips t
        join vehicles v on v.id = t.vehicle_id
       where t.tenant_id = $1 and v.plate = $2 and t.status = any($3::text[])
+        -- Con Bearer, solo los viajes del conductor del teléfono.
+        and ($4::uuid is null or t.driver_id = $4)
       limit 1`,
-    [ctx.tenantId, plate, TRIP_STATUS_ACTIVE_SET],
+    [ctx.tenantId, plate, TRIP_STATUS_ACTIVE_SET, ctx.device?.driverId ?? null],
   );
   if (!rows[0]) return null;
   return { tripId: rows[0].id, status: toApiTripStatus(rows[0].status) };
@@ -242,8 +244,10 @@ export async function completeTrip(
       `update trips
           set status = $1, actual_end = now(), driver_state = null
         where id = $2 and tenant_id = $3 and status = any($4::text[])
+          -- Con Bearer, un teléfono solo cierra viajes de su conductor.
+          and ($5::uuid is null or driver_id = $5)
         returning id, status`,
-      [TRIP_STATUS_COMPLETED, tripId, ctx.tenantId, TRIP_STATUS_ACTIVE_SET],
+      [TRIP_STATUS_COMPLETED, tripId, ctx.tenantId, TRIP_STATUS_ACTIVE_SET, ctx.device?.driverId ?? null],
     );
 
     if (updated[0]) {
@@ -254,8 +258,10 @@ export async function completeTrip(
     }
 
     const { rows: existing } = await client.query<{ id: string; status: string }>(
-      `select id, status from trips where id = $1 and tenant_id = $2 limit 1`,
-      [tripId, ctx.tenantId],
+      `select id, status from trips
+        where id = $1 and tenant_id = $2 and ($3::uuid is null or driver_id = $3)
+        limit 1`,
+      [tripId, ctx.tenantId, ctx.device?.driverId ?? null],
     );
     if (!existing[0]) return { kind: 'not_found' as const };
 
