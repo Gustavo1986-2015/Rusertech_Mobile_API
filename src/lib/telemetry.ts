@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import { query, withTransaction } from './db';
 import type { AuthContext } from './auth';
 import type { NormalizedPoint } from './payload';
+import { annotateAuthorization } from './tripAuthorizations';
 import {
   DRIVER_STATE_BY_CODE,
   MOBILE_MARKER_KEY,
@@ -113,6 +114,18 @@ export async function ingestPoints(
     if (seen.has(key)) continue;
     seen.add(key);
     unique.push(p);
+  }
+
+  // --- 2b. Con Bearer: DeviceId y AuthWarning (nunca 422 por esto, R2) ----
+  // Si la consulta falla, el punto se guarda igual (sin anotar): la anotación
+  // nunca puede tumbar la ingesta.
+  try {
+    await annotateAuthorization(
+      ctx,
+      unique as unknown as { plate: string; timestamp: Date; raw: Record<string, unknown> }[],
+    );
+  } catch (err) {
+    console.error('[ingest] no se pudo anotar la autorización (se guarda igual):', (err as Error).message);
   }
 
   // --- 3. Viajes válidos de este tenant -----------------------------------

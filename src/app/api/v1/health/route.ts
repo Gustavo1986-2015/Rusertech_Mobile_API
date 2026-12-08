@@ -14,7 +14,7 @@ export const dynamic = 'force-dynamic';
  *
  * Verifica contra la base REAL que exista todo lo que la API escribe, antes
  * de que un conductor descubra el problema en la calle. Está autenticado con
- * X-Hub-Api-Key para no exponer el esquema a cualquiera.
+ * X-Hub-Api-Key o Bearer del teléfono para no exponer el esquema a cualquiera.
  *
  * Si `ok` es false, el deployment NO está listo: el detalle dice qué falta.
  */
@@ -31,7 +31,7 @@ const REQUIRED: Record<string, string[]> = {
     'origin_address', 'origin_lat', 'origin_lng',
     'destination_address', 'destination_lat', 'destination_lng',
     'notes', 'planned_start', 'planned_end', 'actual_start', 'actual_end',
-    'status', 'driver_state', 'metadata_json',
+    'status', 'driver_state', 'metadata_json', 'trip_type',
   ],
   trip_events: [
     'tenant_id', 'trip_id', 'event_type', 'severity', 'latitude', 'longitude',
@@ -46,6 +46,8 @@ const REQUIRED: Record<string, string[]> = {
   mobile_activation_codes: [
     'tenant_id', 'driver_id', 'vehicle_id', 'activation_code',
     'revoked_at', 'expires_at', 'used_at',
+    // Autorización por viaje (1.2.0): sql/2026-12-08_autorizacion_F3.sql
+    'profile', 'operation_type', 'trip_id', 'device_id', 'redeemed_at', 'closed_at',
   ],
   mobile_login_attempts: [
     'document_id', 'plate', 'ip_address', 'success', 'failure_reason', 'user_agent',
@@ -72,6 +74,16 @@ const REQUIRED_INDEXES = [
   'trips_one_in_progress_per_vehicle',
   'uq_activation_pending_por_instalacion',
   'uq_device_activo_por_conductor',
+  'uq_activation_code_por_tenant',
+  'uq_autorizacion_abierta_por_device',
+];
+
+/** Funciones con las que el operador administra la activación y los códigos (hasta F6). */
+const REQUIRED_FUNCTIONS = [
+  'mobile_approve_activation',
+  'mobile_reject_activation',
+  'mobile_revoke_device',
+  'fn_mobile_generar_codigo_viaje',
 ];
 
 export const GET = guarded(async (req: Request) => {
@@ -104,6 +116,17 @@ export const GET = guarded(async (req: Request) => {
   const indexSet = new Set(indexes.map((r) => r.indexname));
   for (const idx of REQUIRED_INDEXES) {
     if (!indexSet.has(idx)) problems.push(`falta índice ${idx}`);
+  }
+
+  // --- funciones -----------------------------------------------------------
+  const { rows: fns } = await query<{ proname: string }>(
+    `select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = any($1::text[])`,
+    [REQUIRED_FUNCTIONS],
+  );
+  const fnSet = new Set(fns.map((r) => r.proname));
+  for (const fn of REQUIRED_FUNCTIONS) {
+    if (!fnSet.has(fn)) problems.push(`falta función ${fn}`);
   }
 
   // --- usuario de sistema del tenant --------------------------------------

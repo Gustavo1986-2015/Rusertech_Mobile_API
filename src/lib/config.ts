@@ -97,6 +97,21 @@ export const ACTIVATION_MAX_UNKNOWN_CUIT_PER_IP_HOUR = 5;
 export const ACTIVATION_CHECK_AFTER_SECONDS = 10;
 /** Prefijo de la credencial del teléfono (`rtd_` + 40 caracteres). */
 export const DEVICE_TOKEN_PREFIX = 'rtd_';
+/** Forma exacta del deviceToken: base64url de 30 bytes al azar. */
+export const DEVICE_TOKEN_RE = /^rtd_[A-Za-z0-9_-]{40}$/;
+/** last_seen_at del teléfono se actualiza como mucho una vez por minuto. */
+export const DEVICE_SEEN_THROTTLE_SECONDS = 60;
+
+// Autorización por viaje (1.2.0, métodos 14 a 16).
+/** 8 caracteres de un alfabeto de 32 sin ambiguos (sin 0/O ni 1/I). */
+export const TRIP_CODE_RE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/;
+export const TRIP_CODE_WINDOW_MINUTES = 15;
+export const TRIP_CODE_MAX_NOT_FOUND_PER_DEVICE = 5;
+export const TRIP_CODE_MAX_NOT_FOUND_PER_IP = 20;
+/** D3: el canje de un código `free` crea (o vincula) un viaje trip_type = free. */
+export const FREE_TRIP_CREATES_TRIP = true;
+/** Tolerancia de la ventana de la autorización al validar la hora de un punto. */
+export const AUTH_WINDOW_TOLERANCE_MINUTES = 5;
 
 // avl_user compartido de ingesta mobile: el login devuelve SUS credenciales
 // y todo payload viaja con User_avl = este código.

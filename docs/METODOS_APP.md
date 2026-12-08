@@ -2,10 +2,11 @@
 
 Escrito a partir de `openapi.yaml` (versión 1.2.0). Si hay diferencias, manda `openapi.yaml`.
 
-**1.2.0 (07/12/2026): activación por teléfono y autorización por viaje.** Los métodos 12 y 13
-(activación) están **en producción desde el 08/12/2026**. Los métodos 14 a 16 y los demás
-párrafos "Desde 1.2.0" (Bearer) son contrato **acordado y todavía no implementado**. Hoy ningún
-endpoint acepta el `deviceToken`: cada consulta del método 13 en `approved` entrega uno nuevo.
+**1.2.0 (07/12/2026): activación por teléfono y autorización por viaje.** Todos los métodos
+están **en producción desde el 08/12/2026**: activación (12 y 13), autorización por viaje (14 a
+16) y el Bearer en los demás. Desde el primer pedido con Bearer, el método 13 deja de entregar
+credenciales. Códigos de viaje, por SQL hasta F6:
+`select * from fn_mobile_generar_codigo_viaje('<tenant_id>', '<driver_id>', '<vehicle_id>', 'trip');`
 El resto describe la API en producción, que usa la app 1.1.x.
 
 | App | Identificación | Credencial |

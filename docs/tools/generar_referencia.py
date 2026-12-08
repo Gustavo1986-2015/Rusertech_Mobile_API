@@ -337,10 +337,8 @@ def method_card(num: str, title: str, body: str) -> tuple[str, str]:
         tags.append('<span class="ext">no la usa la app</span>')
     if deprecated:
         tags.append('<span class="ext dep">deprecado</span>')
-    if new and "/mobile/activate" in url:
+    if new:
         tags.append('<span class="ext new">1.2.0 · en producción</span>')
-    elif new:
-        tags.append('<span class="ext new">1.2.0 · acordado</span>')
     tag_html = "".join(tags)
 
     clean_title = re.sub(r"\s*\((desde 1\.2\.0[^)]*|no la usa la app)\)", "", title).strip()
@@ -471,8 +469,8 @@ def main() -> int:
         f'  <p class="lead">Referencia del contrato {version} entre la app Android y su API: '
         f"los {count} métodos (qué manda la app, qué recibe y qué hace con cada respuesta), "
         "la autenticación, la tecnología, la especificación OpenAPI y el modelo de datos. "
-        "La activación por teléfono (métodos 12 y 13, <b>1.2.0 · en producción</b>) ya responde; "
-        "la autorización por viaje (<b>1.2.0 · acordado</b>) está acordada y todavía no implementada.</p>\n"
+        "La activación por teléfono (métodos 12 y 13) y la autorización por viaje (14 a 16), "
+        "<b>1.2.0 · en producción</b>, ya responden, igual que el Bearer en los demás métodos.</p>\n"
         f"  {index}\n"
         f'  <p class="meta">Generado el {hoy} a partir de <code>docs/</code> del repo de la API (base: commit <code>{head}</code>) '
         "con <code>docs/tools/generar_referencia.py</code>. La fuente de verdad es <code>docs/openapi.yaml</code>.</p>\n"

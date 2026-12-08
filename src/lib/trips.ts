@@ -1,4 +1,5 @@
-import { isUniqueViolation, query, withTransaction } from './db';
+import type { PoolClient } from 'pg';
+import { getPool, isUniqueViolation, query, withTransaction } from './db';
 import type { AuthContext } from './auth';
 import type { CreateTripInput } from './payload';
 import {
@@ -57,10 +58,55 @@ export async function createTrip(
   const driver = drivers[0];
   if (!driver) return { kind: 'driver_not_found', document: input.driverDocument };
 
+  const res = await insertTripRow(getPool(), ctx.tenantId, {
+    vehicleId: vehicle.id,
+    driverId: driver.id,
+    plate: input.plate,
+    input,
+    tripType: 'planned',
+  });
+  if (res.kind !== 'unique_violation') return res;
+
+  // La BASE es la autoridad: el índice único parcial
+  // trips_one_in_progress_per_vehicle garantiza un solo viaje en curso por
+  // vehículo. Sin chequeo previo: se captura el 23505 y se devuelve el
+  // viaje existente para que la app lo adopte.
+  const existing = await findActiveTripByVehicle(ctx.tenantId, vehicle.id);
+  if (!existing) throw res.error; // no era ese índice: que suba como 500
+  return { kind: 'already_active', trip: existing };
+}
+
+/** Lo mínimo que necesita un INSERT: pool o cliente de una transacción. */
+export interface Queryable {
+  query: PoolClient['query'];
+}
+
+export type InsertTripResult =
+  | { kind: 'created'; trip: TripResponse }
+  | { kind: 'system_user_missing' }
+  | { kind: 'unique_violation'; error: unknown };
+
+/**
+ * Inserta el viaje. Común a createTrip (1.1.x), a createTrip con
+ * autorización y al canje de un código `free` (trip_type = free).
+ * Un 23505 vuelve como `unique_violation` para que el llamador decida.
+ */
+export async function insertTripRow(
+  db: Queryable,
+  tenantId: string,
+  t: {
+    vehicleId: string;
+    driverId: string;
+    plate: string;
+    input: Partial<CreateTripInput>;
+    tripType: 'planned' | 'free';
+  },
+): Promise<InsertTripResult> {
+  const input = t.input;
   // --- usuario de sistema que firma el viaje ------------------------------
-  const { rows: sysUsers } = await query<{ id: string }>(
+  const { rows: sysUsers } = await db.query<{ id: string }>(
     `select id from users where tenant_id = $1 and email = $2 limit 1`,
-    [ctx.tenantId, SYSTEM_USER_EMAIL],
+    [tenantId, SYSTEM_USER_EMAIL],
   );
   const systemUser = sysUsers[0];
   if (!systemUser) return { kind: 'system_user_missing' };
@@ -76,18 +122,21 @@ export async function createTrip(
   })
     .format(new Date())
     .replace(',', '');
-  const name = `Viaje móvil ${input.plate} ${stamp}`;
+  const name =
+    t.tripType === 'free'
+      ? `Seguimiento libre ${t.plate} ${stamp}`
+      : `Viaje móvil ${t.plate} ${stamp}`;
 
   // `trips` no tiene columna cargo_type: se antepone a notes (§4.4).
   const notes = input.cargoType
     ? `Carga: ${input.cargoType}.${input.notes ? ` ${input.notes}` : ''}`
-    : input.notes;
+    : input.notes ?? null;
 
   // planned_start / planned_end son NOT NULL y la app no los manda: los
   // calcula la API. planned_start = ahora; planned_end = ahora + duración
-  // declarada por el conductor — y si no declaró ninguna, se asume el
-  // fallback y queda REGISTRADO en metadata_json (una duración asumida no
-  // puede confundirse con una declarada).
+  // declarada por el conductor; si no declaró ninguna, se asume el fallback
+  // y queda REGISTRADO en metadata_json (una duración asumida no puede
+  // confundirse con una declarada).
   const plannedHours = input.plannedHours ?? PLANNED_HOURS_FALLBACK;
   const metadata =
     input.plannedHours == null
@@ -100,36 +149,37 @@ export async function createTrip(
   // corridor_meters / criticality / reinforced_monitoring NO se envían:
   // la base ya tiene defaults (500 / 'normal' / false). No inventar valores.
   try {
-    const { rows } = await query<{ id: string; status: string }>(
+    const { rows } = await db.query<{ id: string; status: string }>(
       `insert into trips (
          tenant_id, vehicle_id, driver_id, created_by_user_id, name,
          origin_address, origin_lat, origin_lng,
          destination_address, destination_lat, destination_lng,
          notes, planned_start, planned_end, actual_start, status, driver_state,
-         metadata_json)
+         metadata_json, trip_type)
        values (
          $1, $2, $3, $4, $5,
          $6, $7, $8,
          $9, $10, $11,
          $12, now(), now() + ($13 || ' hours')::interval, now(), $14, 'en_route',
-         $15::jsonb)
+         $15::jsonb, $16)
        returning id, status`,
       [
-        ctx.tenantId,
-        vehicle.id,
-        driver.id,
+        tenantId,
+        t.vehicleId,
+        t.driverId,
         systemUser.id,
         name,
-        input.originAddress,
-        input.originLat,
-        input.originLng,
-        input.destinationAddress,
-        input.destinationLat,
-        input.destinationLng,
+        input.originAddress ?? null,
+        input.originLat ?? null,
+        input.originLng ?? null,
+        input.destinationAddress ?? null,
+        input.destinationLat ?? null,
+        input.destinationLng ?? null,
         notes,
         String(plannedHours),
         TRIP_STATUS_ACTIVE,
         metadata,
+        t.tripType,
       ],
     );
     return {
@@ -137,15 +187,8 @@ export async function createTrip(
       trip: { tripId: rows[0].id, status: toApiTripStatus(rows[0].status) },
     };
   } catch (err) {
-    // La BASE es la autoridad: el índice único parcial
-    // trips_one_in_progress_per_vehicle garantiza un solo viaje en curso por
-    // vehículo. Sin chequeo previo — se captura el 23505 y se devuelve el
-    // viaje existente para que la app lo adopte.
     if (!isUniqueViolation(err)) throw err;
-
-    const existing = await findActiveTripByVehicle(ctx.tenantId, vehicle.id);
-    if (!existing) throw err; // no era ese índice: que suba como 500
-    return { kind: 'already_active', trip: existing };
+    return { kind: 'unique_violation', error: err };
   }
 }
 

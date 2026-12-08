@@ -89,6 +89,11 @@ Reporte: `2026-12-08_activate_en_produccion.md`. Los ⚠️ marcados "antes de B
 | P-65 | App F4: `redactHeader("Authorization")` y `redactHeader("X-Installation-Id")` en el log HTTP de debug. | `di/NetworkModule.kt` (app) | activate · seguridad 🟡 5 |
 | P-66 | Base: `mobile_devices.driver_id` restringe borrar un conductor con teléfono (sin `on delete`); avisar al equipo web. FK compuesta `(tenant_id, driver_id)` opcional. | `sql/` | activate · base 🟡 6 y 7 |
 | P-67 | Las solicitudes pendientes vencidas siguen en `pending` hasta que alguien consulta: la bandeja de F6 filtra por `expires_at > now()`. | web F6 | activate · base 🟡 14 |
+| P-68 | Canje: el límite de 404 se consulta antes de registrar el intento; pedidos en paralelo pueden pasarlo por pocos. Impacto bajo (solo sirven códigos del mismo conductor). | `src/app/api/v1/mobile/trip-authorizations/route.ts` | F3 · seguridad 🟡 1 |
+| P-69 | Código ya canjeado y vencido: el código mira el canje antes que la vigencia (200 al mismo teléfono, 409 a otro); el paso 3 del contrato dice 404. Alinear el contrato: la autorización abierta no se corta al vencer. | `docs/openapi.yaml` método 14 | F3 · contrato 🟡 2 |
+| P-70 | `revoked_at` en un código ya canjeado no cierra la autorización abierta: definir si la revocación del operador corta el viaje (F6). | `src/lib/tripAuthorizations.ts` | F3 · base 🟡 |
+| P-71 | `fn_mobile_generar_codigo_viaje` no rechaza un vehículo bloqueado al generar (el canje sí da 423); los códigos de viaje quedan en claro como los de login (aceptar o hashear en F6). | `sql/2026-12-08_autorizacion_F3.sql` | F3 · base 🟡 |
+| P-72 | `uq_activation_code_por_tenant` existe en producción pero ningún SQL del repo lo crea (`schema_local.sql` tiene un unique global): sumarlo a la réplica local. | `sql/schema_local.sql` | F3 · contrato 🟡 5 |
 
 ## Hechos
 

@@ -204,6 +204,8 @@ export function validateLogin(input: unknown): Validated<LoginInput> {
 export const PLANNED_HOURS_OPTIONS = [2, 4, 6, 10, 12] as const;
 
 export interface CreateTripInput {
+  /** Solo con Bearer. */
+  authorizationId: string | null;
   plate: string; // vehicleId = patente
   driverDocument: string; // driverId = DNI
   originAddress: string | null;
@@ -223,17 +225,33 @@ const str = (v: unknown): string | null =>
   typeof v === 'string' && v.trim() ? v.trim() : null;
 const num = (v: unknown): number | null => (isFiniteNumber(v) ? v : null);
 
-export function validateCreateTrip(input: unknown): Validated<CreateTripInput> {
+/**
+ * Con Bearer (1.2.0) la patente y el DNI salen de la autorización: se exige
+ * `authorizationID` y `vehicleId` / `driverId` se ignoran.
+ */
+export function validateCreateTrip(
+  input: unknown,
+  opts: { bearer?: boolean } = {},
+): Validated<CreateTripInput> {
   if (typeof input !== 'object' || input === null) {
     return { ok: false, message: 'Body inválido' };
   }
   const b = input as Record<string, unknown>;
 
+  let authorizationId: string | null = null;
+  if (opts.bearer) {
+    authorizationId = str(b.authorizationID);
+    if (!authorizationId) return { ok: false, message: 'authorizationID es obligatorio' };
+    if (!UUID_RE.test(authorizationId)) {
+      return { ok: false, message: 'authorizationID debe ser un UUID válido' };
+    }
+  }
+
   // vehicleId = patente, driverId = DNI (documentado en §4.4 del spec).
-  const plateRaw = str(b.vehicleId) ?? str(b.plate);
-  const docRaw = str(b.driverId) ?? str(b.driverDocument);
-  if (!plateRaw) return { ok: false, message: 'vehicleId (patente) es obligatorio' };
-  if (!docRaw) return { ok: false, message: 'driverId (DNI) es obligatorio' };
+  const plateRaw = opts.bearer ? '' : str(b.vehicleId) ?? str(b.plate);
+  const docRaw = opts.bearer ? '' : str(b.driverId) ?? str(b.driverDocument);
+  if (!opts.bearer && !plateRaw) return { ok: false, message: 'vehicleId (patente) es obligatorio' };
+  if (!opts.bearer && !docRaw) return { ok: false, message: 'driverId (DNI) es obligatorio' };
 
   // Declarada: debe ser del selector. Ausente: null — la duración asumida y
   // su registro en metadata_json son responsabilidad de trips.ts.
@@ -254,8 +272,9 @@ export function validateCreateTrip(input: unknown): Validated<CreateTripInput> {
   return {
     ok: true,
     value: {
-      plate: normalizePlate(plateRaw),
-      driverDocument: normalizeDocument(docRaw),
+      authorizationId,
+      plate: normalizePlate(plateRaw ?? ''),
+      driverDocument: normalizeDocument(docRaw ?? ''),
       originAddress: str(b.originAddress),
       originLat: num(b.originLat),
       originLng: num(b.originLng),

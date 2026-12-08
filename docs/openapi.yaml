@@ -8,15 +8,18 @@ info:
     (Next.js en Vercel, base Supabase del SaaS `rudaqsfgjorryuqayqyd`).
 
     **Versión 1.2.0 del contrato (07/12/2026): activación por teléfono y autorización por viaje.**
-    **Los métodos 12 y 13 (activación) están en producción desde el 08/12/2026.** Los métodos 14 a
-    16 y los demás cambios marcados "Desde 1.2.0" (Bearer en los endpoints existentes) son contrato
-    **acordado y todavía no implementado**. Lo demás describe la API en producción.
+    **Todos los métodos están en producción:** activación (12 y 13) desde el 08/12/2026, y la
+    autorización por viaje (14 a 16) y el Bearer en los endpoints existentes (los cambios marcados
+    "Desde 1.2.0") también desde el 08/12/2026. La app 1.2.0 que los usa todavía no existe (F4).
 
-    **Hoy, sin Bearer:** ningún endpoint acepta todavía el `deviceToken`, así que `last_seen_at`
-    queda nulo y cada consulta del método 13 en `approved` entrega una credencial nueva. Mientras no
-    exista la web de administración (F6), el operador aprueba por SQL:
-    `select mobile_approve_activation('<requestID>');` (o `p_reemplazar => true` si el conductor
-    cambia de teléfono) y rechaza con `select mobile_reject_activation('<requestID>', '<motivo>');`.
+    **Bearer:** desde el primer pedido con `Authorization: Bearer` (`last_seen_at` deja de ser nulo)
+    el método 13 ya no entrega credenciales. Mientras no exista la web de administración (F6), el
+    operador administra por SQL:
+    - aprobar: `select mobile_approve_activation('<requestID>');` (o `p_reemplazar => true` si el
+      conductor cambia de teléfono); rechazar: `select mobile_reject_activation('<requestID>', '<motivo>');`
+    - generar un código de viaje (`trip`) o de seguimiento libre (`free`), 24 h de vigencia:
+      `select * from fn_mobile_generar_codigo_viaje('<tenant_id>', '<driver_id>', '<vehicle_id>', 'trip');`
+      (parámetros opcionales: `p_profile => 'custody'`, `p_trip_id => '<viaje cargado>'`, `p_horas => 48`).
 
     | App | Versión | Cómo se identifica |
     |---|---|---|
@@ -137,12 +140,12 @@ tags:
     y **1.2 Autorización por viaje**.
 - name: 1.1 Activación por teléfono (1.2.0)
   description: |
-    **En producción desde el 08/12/2026** (el Bearer en los demás endpoints, todavía no). Una vez
+    **En producción desde el 08/12/2026.** Una vez
     por instalación: el conductor pide el alta con DNI, nombre y CUIT de la empresa; el operador la
     aprueba y el teléfono recibe su propio `deviceToken` (Bearer). Métodos 12 y 13.
 - name: 1.2 Autorización por viaje (1.2.0)
   description: |
-    **Acordado, todavía no implementado.** Un código por viaje o por seguimiento libre: el teléfono
+    **En producción desde el 08/12/2026.** Un código por viaje o por seguimiento libre: el teléfono
     activado lo canjea, trackea con esa autorización y la cierra al terminar. Métodos 14, 15 y 16.
 - name: 2. Telemetría y eventos
   description: Puntos GPS, heartbeats y eventos MOB_* (todos viajan como HubRawPayload).

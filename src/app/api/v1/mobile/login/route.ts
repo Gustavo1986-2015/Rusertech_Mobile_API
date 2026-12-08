@@ -90,6 +90,8 @@ export const POST = guarded(async (req: Request) => {
        join vehicles v  on v.id = mac.vehicle_id
        left join avl_users vau on vau.id = v.avl_user_id
       where mac.activation_code = $1
+        -- Solo códigos de login de la 1.1.x: los de viaje (1.2.0) no abren sesión.
+        and mac.operation_type is null
       limit 1`,
     [activationCode],
   );
