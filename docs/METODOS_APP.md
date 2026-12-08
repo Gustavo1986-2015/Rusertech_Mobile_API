@@ -1798,7 +1798,7 @@ una consulta tardía no invalide la credencial ya guardada.
 | Respuesta | Pantalla | Efecto |
 |---|---|---|
 | `pending` | "Aguarde a que se active su cuenta" (paso 2 de 3, "Última verificación hace N s") | Sigue consultando |
-| `approved` con `deviceToken` | "Activada" | Guarda la credencial cifrada (Keystore), DNI, nombre y `config`; borra `requestID`; va al ingreso de código |
+| `approved` con `deviceToken` | "Activada" | Guarda la credencial cifrada (Keystore), DNI, nombre y `config`; va al ingreso de código. Conserva `requestID` hasta el primer pedido con Bearer que no dé 401: si da 401 (otra consulta rotó la credencial), vuelve a consultar y toma la nueva (P-59) |
 | `approved` sin `deviceToken` | Formulario | Pide una activación nueva |
 | `rejected` | Motivo + "Enviar nueva solicitud" | Borra `requestID` |
 | `expired` | Formulario con "La solicitud venció" | Ídem |
