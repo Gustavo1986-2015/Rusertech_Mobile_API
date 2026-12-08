@@ -34,7 +34,6 @@ Reportes: `Desktop\Rusertech_Auditoria\auditorias\`.
 | P-31 | `pushQueue` y `requestFixForQueuedSos` usan la identidad capturada al primer toque: leer `prefs.snapshot()` en cada vuelta (logout + login de otro conductor en medio, muy improbable). | `data/repository/SosRepository.kt` | fixes SOS · offline-sync |
 | P-32 | Logout: cancelar los trabajos de WorkManager antes de la purga, no después. | `data/repository/UserRepository.kt` | fixes SOS · seguridad |
 | P-33 | `Mutex` también en `LocationRepository.syncPending` (hoy dos envíos simultáneos suben el mismo lote de puntos; el servidor lo descarta). | `data/repository/LocationRepository.kt` | fixes SOS · servicio-oem |
-| P-34 | MIUI con el inicio automático apagado: con el proceso muerto, el trabajo único corre recién al abrir la app. Volver a mostrar la guía de inicio automático mientras haya un SOS sin enviar, y probarlo en campo. | `ui/mode/ModeSelectionScreen.kt`, `util/OemUtil` | fixes SOS · servicio-oem, offline-sync |
 | P-35 | Email: antigüedades absurdas (más de 30 días) pasan al texto genérico. | API `src/lib/notifier.ts` | fixes SOS · api-contrato |
 | P-36 | Email: la línea "Fecha/hora" (`7/12/2026, 00:05:12`) y la advertencia (`del 6/12 a las 23:50`) usan formatos distintos; unificar en dd/mm HH:mm. | API `src/lib/notifier.ts` | fixes SOS · ux-conductor (r2) |
 | P-37 | Cuando el fix libera un SOS en cola, el botón pasa de "En cola" a reposo sin aviso: mostrar "Guardado · enviando" durante `sosFeedbackMs` en la transición. | `ui/tracking/TrackingViewModel.kt` | fixes SOS · ux-conductor (r3) |
@@ -48,6 +47,16 @@ Reportes: `Desktop\Rusertech_Auditoria\auditorias\`.
 | P-45 | El REPLACE que drena la cola tras un envío inmediato exitoso puede cortar un lote del worker en curso (se reenvía; el servidor lo descarta): usar REPLACE solo si el trabajo único no está corriendo. | `data/repository/EventRepository.kt` | fixes SOS · offline-sync (r3) |
 | P-46 | La pantalla encendida con un SOS esperando el GPS deja el teléfono entero desbloqueado (hasta 15 min, más con P-41): bajar el tope, o advertir en el diálogo de cerrar sesión si hay un SOS en cola (el logout lo borra). Aceptar el trade-off en `DECISIONES.md` si se mantiene. | `ui/tracking/TrackingScreen.kt` | APK 1.1.2 · seguridad |
 | P-47 | La API key del tenant está en texto plano en DataStore (P7 del estado del auditor): cifrarla con Keystore AES-GCM o usar la credencial por instalación de 1.2.0 antes del primer APK a un cliente. El APK de debug no sale del Redmi de pruebas. | `data/local/prefs/UserPreferences.kt` | APK 1.1.2 · seguridad |
+| P-48 | El aviso "Hay avisos guardados sin enviar" (P-34) no se puede cerrar y no sabe si el ajuste ya está hecho: no mostrarlo si `isIgnoringBatteryOptimizations` ya da true (marcas que no son Xiaomi), "Entendido" por evento más viejo, y sin red decir que sale solo cuando vuelva la señal. | `ui/tracking/TrackingScreen.kt`, `strings.xml` | P-34 · ux-conductor (r1, r3), servicio-oem (r2) |
+| P-49 | Con 401/403 y el seguimiento detenido (o tras un cierre del sistema) no hay ningún aviso de clave: guardar el último código (401 o 403) y mostrar el banner de credencial con esa marca persistida; texto sin "API Key" ("El servidor no reconoce este teléfono…"). | `ui/tracking/TrackingScreen.kt`, `EventRepository.kt` | P-34 · ux-conductor (r3), offline-sync (r3) |
+| P-50 | Tests: `EventDaoTest` (`MIN` vacío da null, excluye `awaitingFix` e `isSynced`, `resolveAwaitingFix` no cambia `timestamp`) y la condición de entrega atrasada como función pura (`isLateDelivery`, límites de 3 y 2 min, importancia 100/125/300). | `app/src/test/` | P-34 · offline-sync (r2, r3) |
+| P-51 | "Salió con demora" puede culpar al cierre del sistema sin serlo (actualización de la app, cierre por error, red que vuelve en los primeros 2 min): en Android 11+ mirar `getHistoricalProcessExitReasons` y no marcar si el último cierre fue un crash, un ANR o la instalación. | `data/repository/EventRepository.kt` | P-34 · servicio-oem (r3), offline-sync (r3) |
+| P-52 | Texto por marca para Huawei/Honor («Inicio de aplicaciones → Gestionar manualmente») y Transsion (Phone Master); hoy el genérico solo nombra la batería. Verificar los nombres en One UI, EMUI y HiOS. | `strings.xml`, `util/OemUtil.kt` | P-34 · ux-conductor (r2) |
+| P-53 | Con fuente grande pueden convivir tres banners largos (ubicación, P-34 y "Permitir todo el tiempo") y los dos ámbar llevan a Ajustes: acortarlos y, a futuro, unir los ámbar en uno "Configurá el teléfono". | `ui/tracking/TrackingScreen.kt` | P-34 · ux-conductor (r3) |
+| P-54 | Un SOS que esperó el GPS más de 3 min muestra el aviso de P-34 un instante al recibir la posición (conserva la hora de creación): exigir que el estado dure un tick. | `ui/tracking/TrackingScreen.kt` | P-34 · ux-conductor (r2), offline-sync (r2) |
+| P-55 | Un envío lento en curso durante el logout puede escribir las marcas de P-34 (`event_sync_auth_failed`, `late_delivery_at`) después de `prefs.clear()` y el conductor siguiente las hereda: borrarlas también al guardar la identidad en el login, o escribirlas solo si la sesión sigue siendo la misma. | `data/repository/UserRepository.kt`, `EventRepository.kt` | P-34 · offline-sync (r3), seguridad |
+| P-56 | En el Splash, la consulta `hasUnsentEvents()` del envío al abrir (P-34) no tiene `try/catch`: un error de base cancelaría el Splash. Envolverla dejando pasar `CancellationException`. | `ui/splash/SplashRoute.kt` | APK 1.1.3 · release |
+| P-57 | Con 403, si falla escribir la marca de clave rechazada en DataStore se pierde `AccessRevokedException` y el worker reintenta en vez de cortar: escribir la marca en `runCatching` y lanzar siempre la excepción. | `data/repository/EventRepository.kt` | APK 1.1.3 · release |
 
 ### Robustez general (previos a A1, detectados en su auditoría)
 
@@ -78,6 +87,7 @@ Reportes: `Desktop\Rusertech_Auditoria\auditorias\`.
 | P-24 | 5xx, 401 y 429 salen como falla y el `SyncWorker` reintenta (trabajo único: backoff lineal de 3 min, 12 reintentos); 403 termina sin reintentar | app 1.1.2 / API · `2026-12-07_fixes_sos.md` |
 | P-25 | `onFixAvailable` agenda el trabajo único antes de enviar | app 1.1.2 / API · `2026-12-07_fixes_sos.md` |
 | P-26 | reintento cada 150 s; pantalla encendida con el seguimiento detenido (tope 15 min, con la ubicación activada, permiso de ubicación precisa y batería > 20 % o cargando); botón en "En cola" mientras haya un SOS esperando el GPS | app 1.1.2 / API · `2026-12-07_fixes_sos.md` |
+| P-34 | mitigado: aviso ámbar en la pantalla de seguimiento mientras haya eventos sin enviar (1 min sin red, 3 min con red) y "salió con demora" al abrir la app tras un cierre del sistema; texto por marca; envío urgente al abrir la app desde cualquier pantalla. Falta la prueba de campo (ver `DECISIONES.md`) | app 1.1.3 · `2026-12-07_P34_version.md` |
 
 ## Para la planilla de campo
 
@@ -95,5 +105,10 @@ Reportes: `Desktop\Rusertech_Auditoria\auditorias\`.
 - SOS sin red con el seguimiento nunca iniciado, app cerrada: al volver la
   red, ¿sale solo? Con y sin inicio automático de MIUI (P-34). Mirar
   `adb logcat SyncWorker:I *:S` y `dumpsys jobscheduler | findstr rusertech`.
+  Con el inicio automático apagado, al abrir la app tiene que salir el SOS y
+  aparecer "Un aviso salió con demora…" en la pantalla de seguimiento (también
+  si se abre en "Elegir modo" y se entra después). Sin red, con la app
+  abierta, el aviso "Hay avisos guardados sin enviar…" al minuto; tocarlo
+  abre los ajustes de la app con «Inicio automático» a la vista.
 - Redmi: activar el inicio automático de la app (Seguridad → Permisos →
   Inicio automático) antes de B1 (Doze) y C1 (reinicio). Hoy está denegado.
