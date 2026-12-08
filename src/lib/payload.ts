@@ -7,6 +7,7 @@
  */
 
 import { MOBILE_CODE_PREFIX, normalizeDocument, normalizePlate } from './config';
+import { normalizeCuit } from './cuit';
 
 // ---------------------------------------------------------------------
 // HubRawPayload
@@ -49,7 +50,8 @@ export type Validated<T> = { ok: true; value: T } | { ok: false; message: string
 const isFiniteNumber = (v: unknown): v is number =>
   typeof v === 'number' && Number.isFinite(v);
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** UUID con guiones (ids de viaje y el fcmUser que genera la app). */
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function toNullableNumber(v: unknown): number | null {
   if (v === null || v === undefined) return null;
@@ -265,4 +267,60 @@ export function validateCreateTrip(input: unknown): Validated<CreateTripInput> {
       plannedHours,
     },
   };
+}
+
+// ---------------------------------------------------------------------
+// ActivationRequest (desde 1.2.0) — nombres de campo de Gustavo, no cambiar
+// ---------------------------------------------------------------------
+
+export interface ActivationInput {
+  installationId: string; // fcmUser
+  document: string; // documentID
+  fullName: string; // name
+  cuit: string; // tenantID (CUIT sin guiones)
+}
+
+/**
+ * Valida el body de POST /api/v1/mobile/activate. El CUIT se normaliza acá
+ * (sin guiones ni espacios) y su dígito verificador se valida en la ruta,
+ * para devolver el mensaje exacto del contrato ("CUIT inválido").
+ */
+export function validateActivation(input: unknown): Validated<ActivationInput> {
+  if (typeof input !== 'object' || input === null) {
+    return { ok: false, message: 'Body inválido' };
+  }
+  const b = input as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const installationId = str(b.fcmUser);
+  const document = normalizeDocument(str(b.documentID));
+  const fullName = str(b.name).replace(/\s+/g, ' ');
+  const cuit = normalizeCuit(str(b.tenantID));
+
+  if (!installationId) return { ok: false, message: 'fcmUser es obligatorio' };
+  // Es el único secreto mientras la solicitud está pendiente: tiene que ser
+  // un UUID aleatorio (el que genera la app), no un texto adivinable.
+  if (!UUID_RE.test(installationId)) {
+    return { ok: false, message: 'fcmUser debe ser un UUID' };
+  }
+  if (!document) return { ok: false, message: 'documentID es obligatorio' };
+  if (document.length > 20) {
+    return { ok: false, message: 'documentID admite hasta 20 caracteres' };
+  }
+  // Sin ningún número no es un documento ("-", "S/N"): el operador no podría
+  // vincularlo a un conductor.
+  if (!/[0-9]/.test(document)) {
+    return { ok: false, message: 'documentID inválido' };
+  }
+  if (!fullName) return { ok: false, message: 'name es obligatorio' };
+  if (fullName.length < 2 || fullName.length > 200) {
+    return { ok: false, message: 'name debe tener entre 2 y 200 caracteres' };
+  }
+  // Lo lee el operador en la bandeja y puede terminar en un CSV: sin
+  // caracteres de control o invisibles, ni un primer carácter de fórmula.
+  if (/\p{C}/u.test(fullName) || /^[=+\-@]/.test(fullName)) {
+    return { ok: false, message: 'name inválido' };
+  }
+  if (!cuit) return { ok: false, message: 'tenantID es obligatorio' };
+
+  return { ok: true, value: { installationId, document, fullName, cuit } };
 }

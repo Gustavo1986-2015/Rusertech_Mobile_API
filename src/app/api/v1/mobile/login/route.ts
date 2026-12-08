@@ -12,6 +12,7 @@ import {
   unprocessable,
 } from '@/lib/http';
 import { validateLogin } from '@/lib/payload';
+import { fetchOperationalConfig } from '@/lib/operationalConfig';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,77 +31,6 @@ interface MobileAvlRow {
   user_avl_code: string;
   api_key: string;
   is_active: boolean;
-}
-
-/** Fila de tenant_mobile_config (los CHECK de rango viven en la base). */
-interface ConfigRow {
-  heartbeat_interval_minutes: number;
-  stop_threshold_minutes: number;
-  interval_moving_seconds: number;
-  interval_idle_seconds: number;
-  min_displacement_meters: number;
-  max_accuracy_meters: number;
-  auto_resume_minutes: number;
-}
-
-/** Objeto `config` de la respuesta — contrato en CONTRATO_CONFIG_OPERATIVA.md. */
-interface OperationalConfig {
-  heartbeatIntervalMinutes: number;
-  stopThresholdMinutes: number;
-  intervalMovingSeconds: number;
-  intervalIdleSeconds: number;
-  minDisplacementMeters: number;
-  maxAccuracyMeters: number;
-  autoResumeMinutes: number;
-}
-
-/**
- * Configuración operativa del tenant, para incluir en la respuesta del login.
- *
- * - Sin fila para el tenant → undefined → la clave `config` se OMITE de la
- *   respuesta (ni null ni objeto vacío). Los defaults viven en la app:
- *   duplicarlos acá crearía dos fuentes de verdad.
- * - Cualquier fallo (tabla inaccesible, timeout) → undefined + error en el
- *   log. Un problema de configuración jamás deja a un conductor sin poder
- *   trabajar: el login responde igual.
- *
- * Query SEPARADA y no LEFT JOIN a propósito: con un JOIN, un problema en
- * tenant_mobile_config voltearía la consulta principal y el login entero.
- */
-async function fetchOperationalConfig(tenantId: string): Promise<OperationalConfig | undefined> {
-  try {
-    const { rows } = await query<ConfigRow>(
-      `select heartbeat_interval_minutes,
-              stop_threshold_minutes,
-              interval_moving_seconds,
-              interval_idle_seconds,
-              min_displacement_meters,
-              max_accuracy_meters,
-              auto_resume_minutes
-         from tenant_mobile_config
-        where tenant_id = $1
-        limit 1`,
-      [tenantId],
-    );
-    const row = rows[0];
-    if (!row) return undefined;
-    // snake_case (base) → camelCase (JSON), uno a uno.
-    return {
-      heartbeatIntervalMinutes: row.heartbeat_interval_minutes,
-      stopThresholdMinutes: row.stop_threshold_minutes,
-      intervalMovingSeconds: row.interval_moving_seconds,
-      intervalIdleSeconds: row.interval_idle_seconds,
-      minDisplacementMeters: row.min_displacement_meters,
-      maxAccuracyMeters: row.max_accuracy_meters,
-      autoResumeMinutes: row.auto_resume_minutes,
-    };
-  } catch (err) {
-    console.error(
-      '[login] config operativa no disponible (el login sigue sin config):',
-      (err as Error).message,
-    );
-    return undefined;
-  }
 }
 
 /**
@@ -231,7 +161,7 @@ export const POST = guarded(async (req: Request) => {
 
   // Configuración operativa por tenant: se incluye si existe (puede no
   // existir — la app opera con sus defaults locales).
-  const config = await fetchOperationalConfig(act.tenant_id);
+  const config = await fetchOperationalConfig(act.tenant_id, 'login');
   return json(
     {
       avlUserCode: mobileAvl.user_avl_code,

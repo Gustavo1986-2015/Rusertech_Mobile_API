@@ -2,8 +2,10 @@
 
 Escrito a partir de `openapi.yaml` (versión 1.2.0). Si hay diferencias, manda `openapi.yaml`.
 
-**1.2.0 (07/12/2026): activación por teléfono y autorización por viaje.** Los métodos 12 a
-16 y los párrafos "Desde 1.2.0" son contrato **acordado y todavía no implementado** (fase F1).
+**1.2.0 (07/12/2026): activación por teléfono y autorización por viaje.** Los métodos 12 y 13
+(activación) están **en producción desde el 08/12/2026**. Los métodos 14 a 16 y los demás
+párrafos "Desde 1.2.0" (Bearer) son contrato **acordado y todavía no implementado**. Hoy ningún
+endpoint acepta el `deviceToken`: cada consulta del método 13 en `approved` entrega uno nuevo.
 El resto describe la API en producción, que usa la app 1.1.x.
 
 | App | Identificación | Credencial |
@@ -1724,7 +1726,10 @@ de la base se guarda como `company_cuit`, y `fcmUser` como `installation_id`.
 3. Si ese `fcmUser` ya tiene una solicitud `pending`, devuelve la misma (no crea otra).
 4. Si no, crea la solicitud (`mobile_activation_requests`, `pending`, vence a las 72 h).
 
-**Límite:** 3 solicitudes nuevas por `fcmUser` por hora y 20 por IP cada 15 min → 429. Las
+**Content-Type:** `application/json` obligatorio (422 si no).
+
+**Límite:** 3 solicitudes nuevas por `fcmUser` por hora, 20 por IP cada 15 min y 5 CUIT válidos
+no registrados por IP por hora → 429. Las
 respuestas idempotentes (la misma solicitud pendiente) no cuentan.
 
 **CUIT:** dígito verificador módulo 11 (pesos 5,4,3,2,7,6,5,4,3,2; dígito = 11 − resto; si da
@@ -1741,7 +1746,7 @@ respuestas idempotentes (la misma solicitud pendiente) no cuentan.
 
 | Campo | Tipo | Obligatorio | Descripción |
 |---|---|---|---|
-| `fcmUser` | string | sí | UUID de instalación propio (no es Firebase), generado la primera vez que se abre la app. |
+| `fcmUser` | string (UUID) | sí | UUID de instalación propio (no es Firebase), generado la primera vez que se abre la app. Otro formato da 422. |
 | `documentID` | string | sí | DNI del conductor. |
 | `name` | string | sí | Nombre y apellido. |
 | `tenantID` | string | sí | CUIT de la empresa (11 dígitos; acepta guiones). |

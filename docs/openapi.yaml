@@ -8,8 +8,15 @@ info:
     (Next.js en Vercel, base Supabase del SaaS `rudaqsfgjorryuqayqyd`).
 
     **Versión 1.2.0 del contrato (07/12/2026): activación por teléfono y autorización por viaje.**
-    Los métodos 12 a 16 y los cambios marcados "Desde 1.2.0" son el contrato **acordado y todavía
-    no implementado** (fase F1 del plan de activación). Lo demás describe la API en producción.
+    **Los métodos 12 y 13 (activación) están en producción desde el 08/12/2026.** Los métodos 14 a
+    16 y los demás cambios marcados "Desde 1.2.0" (Bearer en los endpoints existentes) son contrato
+    **acordado y todavía no implementado**. Lo demás describe la API en producción.
+
+    **Hoy, sin Bearer:** ningún endpoint acepta todavía el `deviceToken`, así que `last_seen_at`
+    queda nulo y cada consulta del método 13 en `approved` entrega una credencial nueva. Mientras no
+    exista la web de administración (F6), el operador aprueba por SQL:
+    `select mobile_approve_activation('<requestID>');` (o `p_reemplazar => true` si el conductor
+    cambia de teléfono) y rechaza con `select mobile_reject_activation('<requestID>', '<motivo>');`.
 
     | App | Versión | Cómo se identifica |
     |---|---|---|
@@ -130,9 +137,9 @@ tags:
     y **1.2 Autorización por viaje**.
 - name: 1.1 Activación por teléfono (1.2.0)
   description: |
-    **Acordado, todavía no implementado.** Una vez por instalación: el conductor pide el alta con
-    DNI, patente y CUIT de la empresa; el operador la aprueba y el teléfono recibe su propio
-    `deviceToken` (Bearer). Métodos 12 y 13.
+    **En producción desde el 08/12/2026** (el Bearer en los demás endpoints, todavía no). Una vez
+    por instalación: el conductor pide el alta con DNI, nombre y CUIT de la empresa; el operador la
+    aprueba y el teléfono recibe su propio `deviceToken` (Bearer). Métodos 12 y 13.
 - name: 1.2 Autorización por viaje (1.2.0)
   description: |
     **Acordado, todavía no implementado.** Un código por viaje o por seguimiento libre: el teléfono
@@ -325,7 +332,7 @@ paths:
 
         **Qué hace la API:**
         1. Normaliza: `documentID` y `name` sin espacios al borde; `tenantID` sin guiones ni
-           espacios.
+           espacios. Un `documentID` sin ningún número da 422 "documentID inválido".
         2. Valida el CUIT (11 dígitos, dígito verificador módulo 11) y lo busca en `tenants.cuit`.
         3. Si ese `fcmUser` ya tiene una solicitud `pending`, devuelve **la misma**
            (`requestID` igual, 200). No crea otra ni cambia sus datos.
@@ -336,7 +343,11 @@ paths:
         No avisa nada al conductor ni al operador por email: el operador ve la bandeja de
         solicitudes (fase F6; mientras tanto, por SQL).
 
-        **Límite:** 3 solicitudes nuevas por `fcmUser` por hora y 20 por IP cada 15 min → 429.
+        **Content-Type:** obligatorio `application/json` (422 si no). En Postman: Body → raw → JSON.
+
+        **Límite:** 3 solicitudes nuevas por `fcmUser` por hora, 20 por IP cada 15 min y 5 CUIT
+        válidos pero no registrados por IP por hora → 429. Un pedido frenado por el límite no se
+        registra.
         Las respuestas idempotentes (la misma solicitud pendiente) no cuentan para el límite
         por `fcmUser`: un reintento por falta de red no da 429.
 
@@ -409,6 +420,21 @@ paths:
                   value:
                     error: unprocessable_entity
                     message: name es obligatorio
+                contentType:
+                  summary: Body sin Content-Type application/json
+                  value:
+                    error: unprocessable_entity
+                    message: Content-Type debe ser application/json
+                fcmUserInvalido:
+                  summary: fcmUser que no es un UUID
+                  value:
+                    error: unprocessable_entity
+                    message: fcmUser debe ser un UUID
+                documentoInvalido:
+                  summary: documentID sin ningún número ("-", "S/N")
+                  value:
+                    error: unprocessable_entity
+                    message: documentID inválido
         '429':
           description: Límite de solicitudes. El header `Retry-After` dice cuántos segundos esperar.
           headers:
@@ -556,7 +582,7 @@ paths:
                 error: not_found
                 message: Solicitud no encontrada
         '429':
-          description: Más de 30 consultas por minuto de la misma instalación.
+          description: Más de 30 consultas por minuto de la misma solicitud.
           headers:
             Retry-After:
               schema:
@@ -2323,9 +2349,10 @@ components:
       properties:
         fcmUser:
           type: string
-          minLength: 8
-          maxLength: 64
+          format: uuid
           description: |
+            **Tiene que ser un UUID** (36 caracteres con guiones); otro texto da 422. Mientras la
+            solicitud está pendiente es el único secreto: no sirve uno adivinable.
             Identificador de la instalación: UUID propio que la app genera la primera vez que se abre
             y guarda en DataStore (**no** es Firebase). Cambia si se desinstala la app o se borran sus
             datos. → `installation_id`.
@@ -2339,7 +2366,9 @@ components:
           type: string
           minLength: 2
           maxLength: 200
-          description: Nombre y apellido, como lo tipea el conductor. → `full_name`.
+          description: |
+            Nombre y apellido, como lo tipea el conductor. → `full_name`. Sin caracteres de control
+            ni invisibles, y sin empezar con `=`, `+`, `-` o `@` (422 "name inválido").
           example: Juan Pérez
         tenantID:
           type: string

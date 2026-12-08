@@ -73,6 +73,23 @@ Reportes: `Desktop\Rusertech_Auditoria\auditorias\`.
 | P-14 | `verify.sh`: que el paso 9 corte con `exit 1` si no recibe 200. | `verify/verify.sh` | CLAUDE.md de la API |
 | P-15 | `npm audit`: vulnerabilidades de next/postcss. Sin `npm audit fix --force` (sube de versión mayor de Next). | `package.json` | CLAUDE.md de la API |
 
+### Activación por teléfono (en producción desde el 08/12/2026)
+
+Reporte: `2026-12-08_activate_en_produccion.md`. Los ⚠️ marcados "antes de Bearer" bloquean F3/F4 (aceptar el `deviceToken` en los demás endpoints).
+
+| N.º | Qué | Dónde | Origen |
+|---|---|---|---|
+| P-58 | ⚠️ antes de Bearer: código corto de verificación (por ejemplo 6 caracteres) que la pantalla de espera muestra y que `mobile_approve_activation` exija, confirmado por teléfono con el conductor. Hoy cualquiera con DNI, nombre y CUIT puede pedir el alta; la función ya no reemplaza un teléfono activo sin `p_reemplazar => true`. | `sql/`, `src/lib/activation.ts`, app F4 | activate · seguridad ⚠️ 3 |
+| P-59 | ⚠️ antes de Bearer: escribir en el contrato el ⚠️ 1 de F1 (la app guarda `requestID` hasta el primer 2xx con Bearer y, si la credencial nunca funcionó y da 401, vuelve a consultar o a la activación). | `docs/openapi.yaml` | activate · contrato ⚠️ 3 y seguridad 🟡 6 |
+| P-60 | ⚠️ a decidir por Gustavo (y el auditor externo): "CUIT no registrado" (422) confirma qué empresas son clientes. Mitigado con un límite de 5 CUIT no registrados por IP por hora; la alternativa es un mensaje único ("Revisá el CUIT o consultá a tu empresa"). | `src/app/api/v1/mobile/activate/route.ts` | activate · seguridad ⚠️ 4 |
+| P-61 | `config` de la activación aprobada (y del login) sin `deadManIntervalMinutes` ni `deadManGraceSeconds`: sumarlos antes de F4. | `src/lib/operationalConfig.ts` | activate · contrato 🟡 4 |
+| P-62 | Spam a la bandeja de un cliente con su CUIT público rotando `fcmUser` (hoy solo frena el límite por IP): tope de pendientes por tenant, o atestación de la app, para F6. | `src/lib/activation.ts` | activate · contrato 🟡 8 |
+| P-63 | Límite por IP: agrupar IPv6 por /64; con CGNAT o el Wi-Fi de un depósito muchos conductores comparten 20 intentos cada 15 min. | `src/lib/auth.ts`, `src/lib/activation.ts` | activate · seguridad 🟡 8 |
+| P-64 | Retención: borrar los intentos de `mobile_login_attempts` de más de 90 días (guardan DNI e IP). Tarea programada en el servidor propio. | servidor propio | activate · seguridad 🟡 9 |
+| P-65 | App F4: `redactHeader("Authorization")` y `redactHeader("X-Installation-Id")` en el log HTTP de debug. | `di/NetworkModule.kt` (app) | activate · seguridad 🟡 5 |
+| P-66 | Base: `mobile_devices.driver_id` restringe borrar un conductor con teléfono (sin `on delete`); avisar al equipo web. FK compuesta `(tenant_id, driver_id)` opcional. | `sql/` | activate · base 🟡 6 y 7 |
+| P-67 | Las solicitudes pendientes vencidas siguen en `pending` hasta que alguien consulta: la bandeja de F6 filtra por `expires_at > now()`. | web F6 | activate · base 🟡 14 |
+
 ## Hechos
 
 | N.º | Qué se hizo | Versión / reporte |

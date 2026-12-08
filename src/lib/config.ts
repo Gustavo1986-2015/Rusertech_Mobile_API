@@ -84,6 +84,20 @@ export const LOGIN_WINDOW_MINUTES = 15;
 export const LOGIN_MAX_FAILURES_IDENTITY = 5; // por documento + patente
 export const LOGIN_MAX_FAILURES_IP = 20;
 
+// --- Activación por teléfono (1.2.0) -----------------------------------
+// Límites del contrato (docs/openapi.yaml, POST y GET /mobile/activate).
+export const ACTIVATION_MAX_NEW_PER_INSTALLATION_HOUR = 3; // solicitudes nuevas por fcmUser
+export const ACTIVATION_WINDOW_IP_MINUTES = 15;
+export const ACTIVATION_MAX_PER_IP = 20; // intentos por IP en la ventana
+export const ACTIVATION_MAX_POLLS_PER_MINUTE = 30; // consultas GET por solicitud
+// CUIT válido pero de ningún cliente: límite propio, más estricto, para que no
+// se pueda recorrer un padrón y armar la lista de clientes.
+export const ACTIVATION_MAX_UNKNOWN_CUIT_PER_IP_HOUR = 5;
+/** Cada cuántos segundos la app vuelve a consultar una solicitud pendiente. */
+export const ACTIVATION_CHECK_AFTER_SECONDS = 10;
+/** Prefijo de la credencial del teléfono (`rtd_` + 40 caracteres). */
+export const DEVICE_TOKEN_PREFIX = 'rtd_';
+
 // avl_user compartido de ingesta mobile: el login devuelve SUS credenciales
 // y todo payload viaja con User_avl = este código.
 export const MOBILE_AVL_USER_CODE = 'Rusertech_Mobile';

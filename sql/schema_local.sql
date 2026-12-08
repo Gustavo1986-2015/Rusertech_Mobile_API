@@ -12,6 +12,10 @@
 -- Solo se replican las tablas que el backend Mobile toca. Las tablas del
 -- EventEngine (event_logs, event_rules, geofences, routes, ...) no se
 -- replican porque el backend no las toca.
+--
+-- Activación por teléfono (desde el 08/12/2026): después de este archivo y
+-- del seed, correr también sql/2026-12-07_activacion_F2.sql y
+-- sql/2026-12-07_activacion_F2_datos_prueba.sql (el F2 es idempotente).
 -- =====================================================================
 
 create extension if not exists postgis;
@@ -55,7 +59,8 @@ create table if not exists drivers (
   id         uuid primary key default gen_random_uuid(),
   tenant_id  uuid not null references tenants(id),
   document   varchar,                      -- NULLABLE en la base real
-  full_name  varchar,
+  full_name  varchar not null,             -- NOT NULL en la base real
+  status     varchar(20) not null default 'active', -- active / suspended (base real)
   created_at timestamptz not null default now()
 );
 -- índice UNIQUE parcial: (tenant_id, document) where document is not null

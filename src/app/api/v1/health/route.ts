@@ -49,16 +49,30 @@ const REQUIRED: Record<string, string[]> = {
   ],
   mobile_login_attempts: [
     'document_id', 'plate', 'ip_address', 'success', 'failure_reason', 'user_agent',
+    'installation_id', 'attempt_kind',
   ],
+  // Activación por teléfono (1.2.0): sql/2026-12-07_activacion_F2.sql
+  tenants: ['cuit'],
+  mobile_activation_requests: [
+    'tenant_id', 'installation_id', 'document', 'full_name', 'company_cuit', 'status',
+    'reject_reason', 'device_id', 'expires_at', 'last_polled_at',
+    'poll_window_started_at', 'poll_count', 'app_version',
+  ],
+  mobile_devices: ['driver_id', 'token_hash', 'status', 'last_seen_at'],
   mobile_alert_channels: ['tenant_id', 'channel_type', 'target', 'secret', 'notify_codes', 'is_active'],
   avl_users: ['tenant_id', 'user_avl_code', 'api_key', 'is_active'],
   vehicles: ['tenant_id', 'plate', 'is_blocked', 'block_reason', 'avl_user_id'],
-  drivers: ['tenant_id', 'document'],
+  drivers: ['tenant_id', 'document', 'full_name', 'status'],
   users: ['tenant_id', 'email', 'role_code', 'status'],
 };
 
 /** Índices de los que depende la lógica (dedupe y viaje único). */
-const REQUIRED_INDEXES = ['telemetry_mobile_dedupe', 'trips_one_in_progress_per_vehicle'];
+const REQUIRED_INDEXES = [
+  'telemetry_mobile_dedupe',
+  'trips_one_in_progress_per_vehicle',
+  'uq_activation_pending_por_instalacion',
+  'uq_device_activo_por_conductor',
+];
 
 export const GET = guarded(async (req: Request) => {
   const auth = await authenticate(req);

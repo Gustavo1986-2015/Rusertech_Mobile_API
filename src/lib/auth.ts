@@ -82,7 +82,12 @@ export async function authenticate(
 export function extractClientContext(req: Request): { ipAddress: string; userAgent: string | null } {
   const forwarded = req.headers.get('x-forwarded-for');
   const ipAddress = forwarded?.split(',')[0]?.trim() || 'unknown';
-  return { ipAddress: ipAddress.slice(0, 45), userAgent: req.headers.get('user-agent') };
+  // El user agent se recorta: la columna es text y cada intento escribe una
+  // fila, así que un valor enorme por pedido llenaría la base.
+  return {
+    ipAddress: ipAddress.slice(0, 45),
+    userAgent: req.headers.get('user-agent')?.slice(0, 200) ?? null,
+  };
 }
 
 /**
@@ -111,6 +116,10 @@ export async function isLoginRateLimited(
          min(created_at) filter (where ip_address = $3)                   as ip_oldest
        from mobile_login_attempts
       where success = false
+        -- Sin los fallos de la activación (todos sus motivos empiezan con
+        -- 'activate_'). Por el motivo y no por attempt_kind: así el límite
+        -- del login no depende de una columna nueva.
+        and left(coalesce(failure_reason, ''), 9) <> 'activate_'
         and created_at > now() - ($4 || ' minutes')::interval
         and ((document_id = $1 and plate = $2) or ip_address = $3)`,
       [documentId, plate, ipAddress, String(LOGIN_WINDOW_MINUTES)],
