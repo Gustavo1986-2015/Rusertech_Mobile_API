@@ -43,8 +43,8 @@ info:
     | 8 | `MapApi.searchNominatim` | `GET` Nominatim `/search` | Buscador de direcciones del mapa (servicio externo) |
     | 9 | `MapApi.reverseNominatim` | `GET` Nominatim `/reverse` | Dirección de la posición actual, si falla el Geocoder de Android (externo) |
     | 10 | `MapApi.getRoute` | `GET` OSRM `/route/v1/driving/...` | Ruta sugerida en el mapa (servicio externo) |
-    | 12 | `ActivationApi.activation` | `POST /api/v1/mobile/activation` | Desde 1.2.0. Botón `requestActivationID` de la pantalla de activación |
-    | 13 | `ActivationApi.activationStatus` | `GET /api/v1/mobile/activation/{activationRequestID}` | Desde 1.2.0. Pantalla de espera, cada 10 s mientras está visible |
+    | 12 | `ActivationApi.activate` | `POST /api/v1/mobile/activate` | Desde 1.2.0. Botón `requestActivationID` de la pantalla de activación |
+    | 13 | `ActivationApi.activationStatus` | `GET /api/v1/mobile/activate/{requestID}` | Desde 1.2.0. Pantalla de espera, cada 10 s mientras está visible |
     | 14 | `TripAuthorizationApi.redeem` | `POST /api/v1/mobile/trip-authorizations` | Desde 1.2.0. Ingreso del código de viaje o de seguimiento libre |
     | 15 | `TripAuthorizationApi.close` | `POST /api/v1/mobile/trip-authorizations/{authorizationID}/close` | Desde 1.2.0. Fin de viaje o de seguimiento libre, y reintento del SyncWorker |
     | 16 | `TripAuthorizationApi.active` | `GET /api/v1/mobile/trip-authorizations/active` | Desde 1.2.0. Al abrir la app (Splash), en lugar de `getActiveTrip` |
@@ -66,7 +66,7 @@ info:
     2. Los demás métodos mandan `X-Hub-Api-Key: <apiKey>`. El tenant se deduce de la key.
 
     **App 1.2.0: credencial propia de cada teléfono.**
-    1. `activation` y `activationStatus` no llevan credencial. `activationStatus` exige
+    1. `activate` y `activationStatus` no llevan credencial. `activationStatus` exige
        `X-Installation-Id` (el `fcmUser` de la solicitud).
     2. Cuando el operador aprueba, `activationStatus` entrega `deviceToken` una sola vez.
        La base guarda solo su sha256 (`mobile_devices.token_hash`).
@@ -82,7 +82,7 @@ info:
     para decidir F7. Es opcional; sin él la API funciona igual.
 
     La app distingue dos rechazos de la credencial, en **cualquier** método salvo `login`,
-    `activation` y `activationStatus`:
+    `activate` y `activationStatus`:
 
     | Código | Significado | App 1.1.x | App 1.2.0 |
     |---|---|---|---|
@@ -116,10 +116,12 @@ info:
   contact:
     name: Rusertech
 servers:
-- url: https://rusertechmobileapi.vercel.app
-  description: Producción (Vercel, región gru1)
+# Desarrollo local primero: en Swagger "Try it out" producción se elige a propósito
+# (ingest, SOS y viajes contra producción escriben datos reales y mandan emails).
 - url: http://localhost:3000
   description: Desarrollo local (npm run dev)
+- url: https://rusertechmobileapi.vercel.app
+  description: Producción (Vercel, región gru1). Datos reales; un SOS manda emails.
 tags:
 - name: 1. Identificación
   description: |
@@ -160,12 +162,12 @@ paths:
       deprecated: true
       description: |
         **Deprecado desde 1.2.0.** Lo usa solo la app 1.1.x durante la transición. La 1.2.0 usa
-        `activation` + `trip-authorizations`. Cuando no quede ninguna 1.1.x en uso (fase F7),
+        `activate` + `trip-authorizations`. Cuando no quede ninguna 1.1.x en uso (fase F7),
         responde **410** `{"error":"gone","message":"Actualizá la app"}`.
 
         Los códigos de viaje nuevos (`operation_type` no nulo) **no** sirven para `login`: se
         canjean solo con `trip-authorizations`. `login` sigue aceptando los códigos viejos
-        (`operation_type` nulo, como RUTA2648).
+        (`operation_type` nulo).
 
         **Método de la app:** `AuthApi.login(request: LoginRequest): Response<LoginResponse>`
 
@@ -303,20 +305,21 @@ paths:
             application/json:
               example:
                 error: 'Tenant sin avl_user ''Rusertech_Mobile'': contactá al operador'
-  /api/v1/mobile/activation:
+  /api/v1/mobile/activate:
     post:
       tags:
       - 1.1 Activación por teléfono (1.2.0)
-      operationId: ActivationApi.activation
+      operationId: ActivationApi.activate
       summary: Pedir la activación del teléfono (desde 1.2.0)
       description: |
-        **Método de la app:** `ActivationApi.activation(request: ActivationRequest): Response<ActivationRequestResponse>`
+        **Método de la app:** `ActivationApi.activate(request: ActivationRequest): Response<ActivationRequestResponse>`
 
         **Cuándo:** el conductor completa la pantalla de activación (documento, nombre y apellido,
         CUIT de su empresa) y toca el botón `requestActivationID`. Una sola vez por instalación.
 
         **Contrato de Gustavo:** los nombres de los campos (`fcmUser`, `documentID`, `name`,
-        `tenantID`) y la respuesta (`activationRequestID`) no se cambian. Dentro de la API y la base
+        `tenantID`) y la respuesta (`requestID`, renombrado el 07/12/2026 desde
+        `activationRequestID` a pedido de Gustavo) no se cambian. Dentro de la API y la base
         se guardan como `installation_id` y `company_cuit` (`tenantID` es un **CUIT**, no el
         `tenant_id` UUID de la base).
 
@@ -325,7 +328,7 @@ paths:
            espacios.
         2. Valida el CUIT (11 dígitos, dígito verificador módulo 11) y lo busca en `tenants.cuit`.
         3. Si ese `fcmUser` ya tiene una solicitud `pending`, devuelve **la misma**
-           (`activationRequestID` igual, 200). No crea otra ni cambia sus datos.
+           (`requestID` igual, 200). No crea otra ni cambia sus datos.
         4. Si no, crea la fila en `mobile_activation_requests` (`status = pending`, vence a las
            72 h) y devuelve su `id`.
         5. Registra el intento en `mobile_login_attempts` (con `installation_id`) para el límite.
@@ -341,13 +344,13 @@ paths:
 
         | Código | Mensaje al conductor | Efecto |
         |---|---|---|
-        | 200 | "Recibido" | Guarda `activationRequestID` en DataStore (sin mostrarlo) y pasa a la pantalla de espera |
+        | 200 | "Recibido" | Guarda `requestID` en DataStore (sin mostrarlo) y pasa a la pantalla de espera |
         | 422 | El `message` de la API ("CUIT inválido", "CUIT no registrado", campo faltante) | Queda en el formulario |
         | 429 | "Demasiados intentos, esperá unos minutos" | Ídem |
         | Sin red u otro | "Sin conexión, probá de nuevo" | Ídem; no reintenta sola |
 
         ```bash
-        curl -X POST https://rusertechmobileapi.vercel.app/api/v1/mobile/activation \
+        curl -X POST https://rusertechmobileapi.vercel.app/api/v1/mobile/activate \
           -H "Content-Type: application/json" -H "X-App-Version: 1.2.0" \
           -d '{"fcmUser":"9b2f6a3e-4c1d-4e8a-9f7b-2d5c8e1a0b37","documentID":"12345678","name":"Juan Pérez","tenantID":"30000000007"}'
         ```
@@ -383,7 +386,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ActivationRequestResponse'
               example:
-                activationRequestID: 6f1c2b9e-8d3a-4f57-b0e2-91a4c7d85e13
+                requestID: 6f1c2b9e-8d3a-4f57-b0e2-91a4c7d85e13
         '422':
           description: CUIT inválido o no registrado, o falta un campo.
           content:
@@ -422,7 +425,7 @@ paths:
                 message: Demasiados intentos, esperá unos minutos
         '500':
           $ref: '#/components/responses/ServerError'
-  /api/v1/mobile/activation/{activationRequestID}:
+  /api/v1/mobile/activate/{requestID}:
     get:
       tags:
       - 1.1 Activación por teléfono (1.2.0)
@@ -430,7 +433,8 @@ paths:
       summary: Consultar el estado de la activación (desde 1.2.0)
       description: |
         **Método de la app:**
-        `ActivationApi.activationStatus(installationId: String, activationRequestId: String): Response<ActivationStatus>`
+        `ActivationApi.activationStatus(installationId: String, requestId: String): Response<ActivationStatus>`
+        (en Retrofit: `@Path("requestID") requestId: String`; el nombre distingue mayúsculas)
 
         **Cuándo:** pantalla de espera, cada 10 s **solo mientras está visible**
         (`repeatOnLifecycle(STARTED)`), y en el acto al volver a la app. Una sola consulta a la vez:
@@ -459,9 +463,9 @@ paths:
         | `status` | Pantalla | Efecto |
         |---|---|---|
         | `pending` | "Aguarde a que se active su cuenta", paso 2 de 3 | Sigue consultando cada `checkAfterSeconds` |
-        | `approved` con `deviceToken` | "Activada" | Guarda la credencial cifrada (Keystore), DNI, nombre y `config`; borra `activationRequestID`; va al ingreso de código |
+        | `approved` con `deviceToken` | "Activada" | Guarda la credencial cifrada (Keystore), DNI, nombre y `config`; borra `requestID`; va al ingreso de código |
         | `approved` sin `deviceToken` | Formulario de activación | La credencial ya se entregó a otra consulta: pide una activación nueva |
-        | `rejected` | Motivo + "Enviar nueva solicitud" | Borra `activationRequestID` |
+        | `rejected` | Motivo + "Enviar nueva solicitud" | Borra `requestID` |
         | `expired` | Formulario, con "La solicitud venció" | Ídem |
         | 404 | Formulario | Ídem (solicitud desconocida) |
         | Sin red o 5xx | "Sin conexión, reintentando…" | Sigue consultando |
@@ -473,15 +477,15 @@ paths:
         403.
 
         ```bash
-        curl https://rusertechmobileapi.vercel.app/api/v1/mobile/activation/6f1c2b9e-8d3a-4f57-b0e2-91a4c7d85e13 \
+        curl https://rusertechmobileapi.vercel.app/api/v1/mobile/activate/6f1c2b9e-8d3a-4f57-b0e2-91a4c7d85e13 \
           -H "X-Installation-Id: 9b2f6a3e-4c1d-4e8a-9f7b-2d5c8e1a0b37"
         ```
       security: []
       parameters:
-      - name: activationRequestID
+      - name: requestID
         in: path
         required: true
-        description: El que devolvió `activation`.
+        description: El que devolvió `activate`.
         schema:
           type: string
           format: uuid
@@ -2350,9 +2354,9 @@ components:
     ActivationRequestResponse:
       type: object
       required:
-      - activationRequestID
+      - requestID
       properties:
-        activationRequestID:
+        requestID:
           type: string
           format: uuid
           description: Id de la solicitud (`mobile_activation_requests.id`). La app lo guarda sin mostrarlo.

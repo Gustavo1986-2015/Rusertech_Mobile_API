@@ -166,6 +166,8 @@ util/        Batería, red, compresión de imágenes, validadores, ajustes por f
 ```
 src/app/api/v1/     Rutas: mobile/login, telemetry/ingest, telemetry/ingest/batch,
                     trips, trips/active, trips/[tripId]/complete, trips/attachments, health
+src/middleware.ts   CORS para Swagger "Try it out" (todas las rutas menos login y activación;
+                    en el servidor propio no repetirlo en nginx: el encabezado saldría duplicado)
 src/lib/            auth (key + rate limit), db (pool), payload (validación),
                     telemetry (ingesta), trips, storage, notifier (avisos), mailer (SMTP/Resend),
                     http (respuestas), config (constantes del contrato)

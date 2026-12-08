@@ -30,8 +30,8 @@ en el canje del código. Todas las llamadas pueden mandar `X-App-Version` (opcio
 | 9 | `MapApi.reverseNominatim` | GET | `/reverse` (externo) |
 | 10 | `MapApi.getRoute` | GET | `/route/v1/driving/{coordinates}` (externo) |
 | 11 | `health` | GET | `/api/v1/health` |
-| 12 | `ActivationApi.activation` | POST | `/api/v1/mobile/activation` |
-| 13 | `ActivationApi.activationStatus` | GET | `/api/v1/mobile/activation/{activationRequestID}` |
+| 12 | `ActivationApi.activate` | POST | `/api/v1/mobile/activate` |
+| 13 | `ActivationApi.activationStatus` | GET | `/api/v1/mobile/activate/{requestID}` |
 | 14 | `TripAuthorizationApi.redeem` | POST | `/api/v1/mobile/trip-authorizations` |
 | 15 | `TripAuthorizationApi.close` | POST | `/api/v1/mobile/trip-authorizations/{authorizationID}/close` |
 | 16 | `TripAuthorizationApi.active` | GET | `/api/v1/mobile/trip-authorizations/active` |
@@ -1705,9 +1705,9 @@ curl https://rusertechmobileapi.vercel.app/api/v1/health -H "X-Hub-Api-Key: rtec
 
 ## 12. Pedir la activación del teléfono (desde 1.2.0)
 
-`POST https://rusertechmobileapi.vercel.app/api/v1/mobile/activation`
+`POST https://rusertechmobileapi.vercel.app/api/v1/mobile/activate`
 
-**Método Kotlin:** `ActivationApi.activation(request: ActivationRequest): Response<ActivationRequestResponse>`
+**Método Kotlin:** `ActivationApi.activate(request: ActivationRequest): Response<ActivationRequestResponse>`
 
 **Autenticación:** Sin credencial
 
@@ -1715,7 +1715,7 @@ curl https://rusertechmobileapi.vercel.app/api/v1/health -H "X-Hub-Api-Key: rtec
 CUIT de su empresa) y toca el botón `requestActivationID`. Una sola vez por instalación.
 
 **Contrato de Gustavo:** los nombres `fcmUser`, `documentID`, `name`, `tenantID` y
-`activationRequestID` no se cambian. `tenantID` es el **CUIT** de la empresa; dentro de la API y
+`requestID` (renombrado el 07/12/2026 desde `activationRequestID` a pedido de Gustavo) no se cambian. `tenantID` es el **CUIT** de la empresa; dentro de la API y
 de la base se guarda como `company_cuit`, y `fcmUser` como `installation_id`.
 
 **Qué hace la API:**
@@ -1732,7 +1732,7 @@ respuestas idempotentes (la misma solicitud pendiente) no cuentan.
 
 | Código | Mensaje al conductor | Efecto |
 |---|---|---|
-| 200 | "Recibido" | Guarda `activationRequestID` (sin mostrarlo) y pasa a la pantalla de espera |
+| 200 | "Recibido" | Guarda `requestID` (sin mostrarlo) y pasa a la pantalla de espera |
 | 422 | El `message` ("CUIT inválido", "CUIT no registrado", campo faltante) | Queda en el formulario |
 | 429 | "Demasiados intentos, esperá unos minutos" | Ídem |
 | Sin red u otro | "Sin conexión, probá de nuevo" | Ídem |
@@ -1758,22 +1758,23 @@ respuestas idempotentes (la misma solicitud pendiente) no cuentan.
 ### Salida
 
 ```json
-{ "activationRequestID": "6f1c2b9e-8d3a-4f57-b0e2-91a4c7d85e13" }
+{ "requestID": "6f1c2b9e-8d3a-4f57-b0e2-91a4c7d85e13" }
 ```
 
 ### Probar con curl
 
 ```bash
-curl -X POST https://rusertechmobileapi.vercel.app/api/v1/mobile/activation \
+curl -X POST https://rusertechmobileapi.vercel.app/api/v1/mobile/activate \
   -H "Content-Type: application/json" -H "X-App-Version: 1.2.0" \
   -d '{"fcmUser":"9b2f6a3e-4c1d-4e8a-9f7b-2d5c8e1a0b37","documentID":"12345678","name":"Juan Pérez","tenantID":"30000000007"}'
 ```
 
 ## 13. Consultar el estado de la activación (desde 1.2.0)
 
-`GET https://rusertechmobileapi.vercel.app/api/v1/mobile/activation/{activationRequestID}`
+`GET https://rusertechmobileapi.vercel.app/api/v1/mobile/activate/{requestID}`
 
-**Método Kotlin:** `ActivationApi.activationStatus(installationId: String, activationRequestId: String): Response<ActivationStatus>`
+**Método Kotlin:** `ActivationApi.activationStatus(installationId: String, requestId: String): Response<ActivationStatus>`
+(en Retrofit: `@Path("requestID") requestId: String`; el nombre distingue mayúsculas)
 
 **Autenticación:** Sin credencial; header obligatorio `X-Installation-Id: <fcmUser>`
 
@@ -1791,9 +1792,9 @@ una consulta tardía no invalide la credencial ya guardada.
 | Respuesta | Pantalla | Efecto |
 |---|---|---|
 | `pending` | "Aguarde a que se active su cuenta" (paso 2 de 3, "Última verificación hace N s") | Sigue consultando |
-| `approved` con `deviceToken` | "Activada" | Guarda la credencial cifrada (Keystore), DNI, nombre y `config`; borra `activationRequestID`; va al ingreso de código |
+| `approved` con `deviceToken` | "Activada" | Guarda la credencial cifrada (Keystore), DNI, nombre y `config`; borra `requestID`; va al ingreso de código |
 | `approved` sin `deviceToken` | Formulario | Pide una activación nueva |
-| `rejected` | Motivo + "Enviar nueva solicitud" | Borra `activationRequestID` |
+| `rejected` | Motivo + "Enviar nueva solicitud" | Borra `requestID` |
 | `expired` | Formulario con "La solicitud venció" | Ídem |
 | 404 | Formulario | Ídem |
 | Sin red o 5xx | "Sin conexión, reintentando…" | Sigue consultando |
@@ -1832,7 +1833,7 @@ conductor), responde `approved` con `deviceToken: null`.
 ### Probar con curl
 
 ```bash
-curl https://rusertechmobileapi.vercel.app/api/v1/mobile/activation/6f1c2b9e-8d3a-4f57-b0e2-91a4c7d85e13 \
+curl https://rusertechmobileapi.vercel.app/api/v1/mobile/activate/6f1c2b9e-8d3a-4f57-b0e2-91a4c7d85e13 \
   -H "X-Installation-Id: 9b2f6a3e-4c1d-4e8a-9f7b-2d5c8e1a0b37"
 ```
 
